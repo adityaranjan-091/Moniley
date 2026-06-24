@@ -494,18 +494,27 @@ export default function ChatPage() {
   return (
     <div className="h-[calc(100svh-3.5rem)] -m-6 md:-m-8">
       <div
-        className="flex flex-col md:flex-row h-full overflow-hidden border border-border/60 bg-background/80 shadow-[0_24px_70px_-35px_rgba(15,23,42,0.35)] backdrop-blur-xl"
+        className="flex h-full overflow-hidden border border-border/60 bg-background/80 shadow-[0_24px_70px_-35px_rgba(15,23,42,0.35)] backdrop-blur-xl relative"
         style={{
           background:
             "linear-gradient(180deg, color-mix(in oklch, var(--card), white 6%) 0%, color-mix(in oklch, var(--card), var(--background) 16%) 100%)",
         }}
       >
+        {/* Mobile Overlay */}
+        {sidebarOpen && (
+          <div
+            className="absolute inset-0 z-20 bg-background/50 backdrop-blur-sm md:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+
         {/* ═══ SIDEBAR — Conversation History ═══ */}
         <div
           className={`
           flex flex-col border-r border-border/60 shrink-0 min-h-0
-          transition-all duration-300 ease-in-out overflow-hidden
-          ${sidebarOpen ? "w-64 md:w-[20rem]" : "w-0"}
+          transition-transform duration-300 ease-in-out md:transition-all overflow-hidden
+          absolute md:relative z-30 h-full
+          ${sidebarOpen ? "w-[280px] md:w-[20rem] translate-x-0" : "w-[280px] md:w-0 -translate-x-full md:translate-x-0"}
         `}
           style={{
             background:
@@ -520,15 +529,25 @@ export default function ChatPage() {
                   Conversations
                 </span>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-xl hover:bg-primary/15 transition-all duration-300 hover:scale-105"
-                onClick={startNewChat}
-                title="New Chat"
-              >
-                <Plus className="w-4 h-4 text-primary" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-xl hover:bg-primary/15 md:hidden"
+                  onClick={() => setSidebarOpen(false)}
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-xl hover:bg-primary/15 transition-all duration-300 hover:scale-105"
+                  onClick={startNewChat}
+                  title="New Chat"
+                >
+                  <Plus className="w-4 h-4 text-primary" />
+                </Button>
+              </div>
             </div>
 
             {/* Search */}
@@ -662,19 +681,12 @@ export default function ChatPage() {
               backgroundSize: "26px 26px",
             }}
           />
-
-          {/* Top bar */}
-          <div
-            className="relative z-10 flex items-center gap-3 px-4 md:px-5 py-3 border-b border-border/50"
-            style={{
-              background: "color-mix(in oklch, var(--card), transparent 30%)",
-              backdropFilter: "blur(12px)",
-            }}
-          >
+          {/* Sidebar Toggle Button */}
+          <div className="absolute top-4 left-4 z-20">
             <Button
-              variant="ghost"
+              variant="outline"
               size="icon"
-              className="h-9 w-9 shrink-0 rounded-xl hover:bg-primary/10 transition-colors"
+              className="h-9 w-9 shrink-0 rounded-xl bg-background/40 backdrop-blur-md border-border/50 hover:bg-primary/10 transition-colors shadow-sm"
               onClick={() => setSidebarOpen(!sidebarOpen)}
             >
               {sidebarOpen ? (
@@ -683,39 +695,6 @@ export default function ChatPage() {
                 <PanelLeftOpen className="w-4 h-4" />
               )}
             </Button>
-
-            <div className="flex items-center gap-3 min-w-0">
-              <AssistantAvatar size="md" />
-              <div className="min-w-0">
-                <h1 className="text-sm font-bold text-foreground leading-tight tracking-tight">
-                  Moniley AI Advisor
-                </h1>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="relative flex h-2 w-2">
-                    <span
-                      className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"
-                      style={{ animationDuration: "2s" }}
-                    />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-                  </span>
-                  <p className="text-[11px] text-muted-foreground leading-tight">
-                    Online · Powered by your data
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {activeConversationId && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="ml-auto text-xs h-8 gap-1.5 rounded-xl border-border/60 hover:border-primary/40 hover:bg-primary/5 transition-all"
-                onClick={startNewChat}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                New Chat
-              </Button>
-            )}
           </div>
 
           {/* Messages area */}
@@ -726,8 +705,8 @@ export default function ChatPage() {
           >
             {messages.length === 0 ? (
               /* ── Empty state ── */
-              <div className="flex flex-col items-center justify-center h-full max-w-4xl mx-auto text-center px-4 md:px-6 py-6">
-                <h2 className="text-2xl font-bold text-foreground mb-2 tracking-tight">
+              <div className="flex flex-col items-center justify-center h-full max-w-4xl mx-auto text-center px-4 md:px-6 py-6 mt-8 md:mt-0">
+                <h2 className="text-xl md:text-2xl font-bold text-foreground mb-2 tracking-tight">
                   Hi! I&apos;m your Financial Advisor
                 </h2>
                 <p className="text-sm text-muted-foreground mb-6 max-w-md leading-relaxed">
@@ -782,7 +761,7 @@ export default function ChatPage() {
               </div>
             ) : (
               /* ── Messages ── */
-              <div className="max-w-4xl mx-auto px-4 py-6 space-y-1">
+              <div className="max-w-4xl mx-auto px-4 pt-14 pb-6 md:py-6 space-y-1">
                 {messages.map((msg, idx) => (
                   <div
                     key={idx}
@@ -799,7 +778,7 @@ export default function ChatPage() {
                     {/* Message bubble */}
                     <div
                       className={`
-                      max-w-[78%] rounded-2xl px-4 py-3 transition-all
+                      max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3 transition-all
                       ${msg.role === "user"
                           ? "rounded-br-[4px] text-primary-foreground shadow-md"
                           : "rounded-bl-[4px] border border-border/40 shadow-sm"
@@ -934,7 +913,6 @@ export default function ChatPage() {
                 </Button>
               </div>
               <div className="flex items-center justify-center gap-2 mt-2.5">
-                <Sparkles className="w-3 h-3 text-primary/30" />
                 <p className="text-[10px] text-muted-foreground/50">
                   Moniley AI uses your financial data for personalized advice ·
                   Enter to send, Shift+Enter for new line
