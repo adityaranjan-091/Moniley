@@ -102,7 +102,7 @@ export default function AuthLayout({
 
                             {/* Amount */}
                             <div className="mb-6">
-                                <p className="text-[2rem] font-bold tracking-tight leading-none">$2,132</p>
+                                <p className="text-[2rem] font-bold tracking-tight leading-none">₹2,132</p>
                                 <p className="text-xs text-white/45 mt-1.5 flex items-center gap-1.5">
                                     <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-400 font-medium">
                                         <TrendingUp className="size-3" />
