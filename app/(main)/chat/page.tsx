@@ -2,12 +2,10 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import {
-  Bot,
   Send,
   Plus,
   MessageSquare,
   Trash2,
-  Sparkles,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,8 +19,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-
-// ── Types ────────────────────────────────────────────────────────────
+import { apiFetch } from "@/lib/client/api-client";
+import {
+  AssistantAvatar,
+  renderMarkdown,
+  TypingIndicator,
+} from "@/components/chat/MarkdownContent";
 
 type Message = {
   role: "user" | "assistant";
@@ -36,8 +38,6 @@ type Conversation = {
   createdAt: string;
   updatedAt: string;
 };
-
-// ── Suggested Prompts ────────────────────────────────────────────────
 
 const SUGGESTED_PROMPTS = [
   {
@@ -70,197 +70,22 @@ const SUGGESTED_PROMPTS = [
   },
 ];
 
-// ── Markdown-ish renderer (lightweight) ──────────────────────────────
-
-function renderMarkdown(text: string) {
-  // Split into lines, process each
-  const lines = text.split("\n");
-  const elements: React.ReactNode[] = [];
-  let listItems: React.ReactNode[] = [];
-  let listKey = 0;
-
-  const flushList = () => {
-    if (listItems.length > 0) {
-      elements.push(
-        <ul
-          key={`list-${listKey++}`}
-          className="my-2 ml-4 space-y-1.5 list-none"
-        >
-          {listItems}
-        </ul>,
-      );
-      listItems = [];
-    }
-  };
-
-  const processInline = (line: string): React.ReactNode[] => {
-    const parts: React.ReactNode[] = [];
-    // Bold: **text**
-    const regex = /(\*\*(.+?)\*\*)|(`(.+?)`)/g;
-    let lastIndex = 0;
-    let match;
-
-    while ((match = regex.exec(line)) !== null) {
-      if (match.index > lastIndex) {
-        parts.push(line.slice(lastIndex, match.index));
-      }
-      if (match[2]) {
-        parts.push(
-          <strong key={match.index} className="font-semibold text-foreground">
-            {match[2]}
-          </strong>,
-        );
-      } else if (match[4]) {
-        parts.push(
-          <code
-            key={match.index}
-            className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-mono text-primary border border-primary/10"
-          >
-            {match[4]}
-          </code>,
-        );
-      }
-      lastIndex = regex.lastIndex;
-    }
-    if (lastIndex < line.length) {
-      parts.push(line.slice(lastIndex));
-    }
-    return parts.length > 0 ? parts : [line];
-  };
-
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-
-    // Empty line
-    if (trimmed === "") {
-      flushList();
-      elements.push(<div key={`br-${idx}`} className="h-2" />);
-      return;
-    }
-
-    // Headings
-    if (trimmed.startsWith("### ")) {
-      flushList();
-      elements.push(
-        <h4
-          key={idx}
-          className="mt-4 mb-1.5 text-sm font-bold text-foreground flex items-center gap-2"
-        >
-          <span className="w-1 h-4 rounded-full bg-primary/60 shrink-0" />
-          {processInline(trimmed.slice(4))}
-        </h4>,
-      );
-      return;
-    }
-    if (trimmed.startsWith("## ")) {
-      flushList();
-      elements.push(
-        <h3
-          key={idx}
-          className="mt-4 mb-1.5 text-base font-bold text-foreground flex items-center gap-2"
-        >
-          <span className="w-1.5 h-5 rounded-full bg-primary/60 shrink-0" />
-          {processInline(trimmed.slice(3))}
-        </h3>,
-      );
-      return;
-    }
-
-    // List items
-    if (
-      trimmed.startsWith("- ") ||
-      trimmed.startsWith("* ") ||
-      /^\d+\.\s/.test(trimmed)
-    ) {
-      const content = trimmed.replace(/^[-*]\s|^\d+\.\s/, "");
-      listItems.push(
-        <li
-          key={idx}
-          className="text-sm leading-relaxed flex items-start gap-2"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-primary/50 mt-2 shrink-0" />
-          <span>{processInline(content)}</span>
-        </li>,
-      );
-      return;
-    }
-
-    // Regular paragraph
-    flushList();
-    elements.push(
-      <p key={idx} className="text-sm leading-relaxed">
-        {processInline(trimmed)}
-      </p>,
-    );
-  });
-
-  flushList();
-  return elements;
+function formatTimeAgo(dateStr: string, nowMs: number | null): string {
+  if (nowMs === null) return "";
+  const diff = Math.max(0, nowMs - new Date(dateStr).getTime());
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
 }
-
-// ── Typing Indicator Component ───────────────────────────────────────
-
-function TypingIndicator() {
-  return (
-    <div className="flex items-center gap-3 py-1">
-      <div className="flex gap-1.5 items-center">
-        <span className="relative flex h-2 w-2">
-          <span
-            className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/40"
-            style={{ animationDuration: "1.4s" }}
-          />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-primary/70" />
-        </span>
-        <span className="relative flex h-2 w-2">
-          <span
-            className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/40"
-            style={{ animationDuration: "1.4s", animationDelay: "200ms" }}
-          />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-primary/70" />
-        </span>
-        <span className="relative flex h-2 w-2">
-          <span
-            className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/40"
-            style={{ animationDuration: "1.4s", animationDelay: "400ms" }}
-          />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-primary/70" />
-        </span>
-      </div>
-      <span className="text-xs text-muted-foreground animate-pulse">
-        Analyzing your finances…
-      </span>
-    </div>
-  );
-}
-
-function AssistantAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  const config = {
-    sm: { container: "w-8 h-8 rounded-xl", icon: "w-4 h-4" },
-    md: { container: "w-10 h-10 rounded-2xl", icon: "w-5 h-5" },
-    lg: { container: "w-20 h-20 rounded-3xl", icon: "w-10 h-10" },
-  };
-
-  return (
-    <div
-      className={`flex items-center justify-center ${config[size].container}`}
-      style={{
-        background: "linear-gradient(145deg, var(--primary), color-mix(in oklch, var(--primary), black 25%))",
-        boxShadow: "0 4px 14px color-mix(in oklch, var(--primary), transparent 65%)",
-      }}
-    >
-      <Bot className={`${config[size].icon} text-primary-foreground`} />
-    </div>
-  );
-}
-
-// ── Main Component ───────────────────────────────────────────────────
 
 export default function ChatPage() {
   const { user, loading: authLoading } = useAuth();
-  const userId = user?.email || "";
-  const sessionReady = !authLoading && !!userId;
+  const sessionReady = !authLoading && !!user;
 
-  // State
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<
     string | null
@@ -272,22 +97,26 @@ export default function ChatPage() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
-  // Refs
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // ── Fetch conversation list ──
+  useEffect(() => {
+    const updateNow = () => setNowMs(Date.now());
+    const initTimer = setTimeout(updateNow, 0);
+    const interval = setInterval(updateNow, 60000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, []);
+
   const fetchConversations = useCallback(async () => {
-    if (!userId) {
-      setLoadingHistory(false);
-      return;
-    }
+    if (!user) return;
     try {
-      const res = await fetch(
-        `/api/chat/history?userId=${encodeURIComponent(userId)}`,
-      );
+      const res = await apiFetch("/api/chat/history");
       const json = await res.json();
       if (json.success) {
         setConversations(json.conversations);
@@ -297,19 +126,20 @@ export default function ChatPage() {
     } finally {
       setLoadingHistory(false);
     }
-  }, [userId]);
+  }, [user]);
 
   useEffect(() => {
-    if (!authLoading) fetchConversations();
-  }, [authLoading, fetchConversations]);
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchConversations(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchConversations, user]);
 
-  // ── Load a conversation ──
   const loadConversation = useCallback(
     async (convId: string) => {
-      if (!userId) return;
+      if (!user) return;
       try {
-        const res = await fetch(
-          `/api/chat/history?userId=${encodeURIComponent(userId)}&conversationId=${convId}`,
+        const res = await apiFetch(
+          `/api/chat/history?conversationId=${encodeURIComponent(convId)}`,
         );
         const json = await res.json();
         if (json.success) {
@@ -320,10 +150,9 @@ export default function ChatPage() {
         console.error("Failed to load conversation", e);
       }
     },
-    [userId],
+    [user],
   );
 
-  // ── New chat ──
   const startNewChat = () => {
     setActiveConversationId(null);
     setMessages([]);
@@ -331,19 +160,22 @@ export default function ChatPage() {
     textareaRef.current?.focus();
   };
 
-  // ── Delete conversation ──
   const deleteConversation = async (convId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await fetch(`/api/chat/history?id=${convId}`, { method: "DELETE" });
-      setConversations((prev) => prev.filter((c) => c._id !== convId));
-      if (activeConversationId === convId) startNewChat();
-    } catch (e) {
-      console.error("Failed to delete conversation", e);
+      const res = await apiFetch(
+        `/api/chat/history?id=${encodeURIComponent(convId)}`,
+        { method: "DELETE" },
+      );
+      if (res.ok) {
+        setConversations((prev) => prev.filter((c) => c._id !== convId));
+        if (activeConversationId === convId) startNewChat();
+      }
+    } catch (err) {
+      console.error("Failed to delete conversation", err);
     }
   };
 
-  // ── Scroll management ──
   const scrollToBottom = useCallback((smooth = true) => {
     messagesEndRef.current?.scrollIntoView({
       behavior: smooth ? "smooth" : "instant",
@@ -361,31 +193,25 @@ export default function ChatPage() {
     setShowScrollBtn(!atBottom);
   }, []);
 
-  // ── Send message ──
   const sendMessage = async (text?: string) => {
     const msgText = (text || input).trim();
     if (!msgText || isStreaming || !sessionReady) return;
 
     const userMsg: Message = { role: "user", content: msgText };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev, userMsg, { role: "assistant", content: "" }]);
     setInput("");
     setIsStreaming(true);
 
-    // Reset textarea height
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
 
-    // Add placeholder assistant message
-    setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
-
     try {
-      const res = await fetch("/api/chat", {
+      const res = await apiFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: msgText,
-          userId,
           conversationId: activeConversationId,
         }),
       });
@@ -394,20 +220,23 @@ export default function ChatPage() {
 
       const reader = res.body?.getReader();
       const decoder = new TextDecoder();
-
       if (!reader) throw new Error("No reader");
 
       let accumulated = "";
+      let sseBuffer = "";
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n");
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split("\n");
+        sseBuffer = lines.pop() ?? "";
 
-        for (const line of lines) {
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
           if (!line.startsWith("data: ")) continue;
+
           try {
             const payload = JSON.parse(line.slice(6));
 
@@ -417,10 +246,9 @@ export default function ChatPage() {
             }
 
             if (payload.done) {
-              // Update conversation ID if new
               if (payload.conversationId) {
                 setActiveConversationId(payload.conversationId);
-                fetchConversations();
+                void fetchConversations();
               }
               break;
             }
@@ -438,7 +266,7 @@ export default function ChatPage() {
               });
             }
           } catch {
-            // skip invalid JSON
+            // Skip malformed JSON frames
           }
         }
       }
@@ -457,40 +285,24 @@ export default function ChatPage() {
     }
   };
 
-  // ── Handle textarea input ──
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   };
 
   const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setInput(e.target.value);
-    // Auto-resize
     const el = e.target;
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   };
 
-  // ── Format time ──
-  const timeAgo = (dateStr: string) => {
-    const diff = Date.now() - new Date(dateStr).getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return "Just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    return `${days}d ago`;
-  };
-
-  // ── Filter conversations ──
   const filteredConversations = conversations.filter((conv) =>
     conv.title.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
-  // ── Render ──
   return (
     <div className="h-[calc(100svh-3.5rem)] -m-6 md:-m-8">
       <div
@@ -500,7 +312,6 @@ export default function ChatPage() {
             "linear-gradient(180deg, color-mix(in oklch, var(--card), white 6%) 0%, color-mix(in oklch, var(--card), var(--background) 16%) 100%)",
         }}
       >
-        {/* Mobile Overlay */}
         {sidebarOpen && (
           <div
             className="absolute inset-0 z-20 bg-background/50 backdrop-blur-sm md:hidden"
@@ -508,27 +319,22 @@ export default function ChatPage() {
           />
         )}
 
-        {/* ═══ SIDEBAR — Conversation History ═══ */}
         <div
-          className={`
-          flex flex-col border-r border-border/60 shrink-0 min-h-0
-          transition-transform duration-300 ease-in-out md:transition-all overflow-hidden
-          absolute md:relative z-30 h-full
-          ${sidebarOpen ? "w-[280px] md:w-[20rem] translate-x-0" : "w-[280px] md:w-0 -translate-x-full md:translate-x-0"}
-        `}
+          className={`flex flex-col border-r border-border/60 shrink-0 min-h-0 transition-transform duration-300 ease-in-out md:transition-all overflow-hidden absolute md:relative z-30 h-full ${
+            sidebarOpen
+              ? "w-[280px] md:w-[20rem] translate-x-0"
+              : "w-[280px] md:w-0 -translate-x-full md:translate-x-0"
+          }`}
           style={{
             background:
               "linear-gradient(180deg, color-mix(in oklch, var(--card), white 4%) 0%, color-mix(in oklch, var(--card), var(--background) 30%) 100%)",
           }}
         >
-          {/* Sidebar Header */}
           <div className="px-4 pt-5 pb-3 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="text-sm font-bold text-foreground tracking-tight">
-                  Conversations
-                </span>
-              </div>
+              <span className="text-sm font-bold text-foreground tracking-tight">
+                Conversations
+              </span>
               <div className="flex items-center gap-1">
                 <Button
                   variant="ghost"
@@ -550,7 +356,6 @@ export default function ChatPage() {
               </div>
             </div>
 
-            {/* Search */}
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground/60" />
               <input
@@ -558,18 +363,11 @@ export default function ChatPage() {
                 placeholder="Search conversations…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="
-                w-full pl-9 pr-3 py-2 text-xs rounded-xl
-                bg-background/60 border border-border/50
-                placeholder:text-muted-foreground/50
-                focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary/40
-                transition-all
-              "
+                className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-background/60 border border-border/50 placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary/40 transition-all"
               />
             </div>
           </div>
 
-          {/* Conversation list */}
           <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-0.5 scrollbar-thin">
             {loadingHistory ? (
               <div className="flex flex-col items-center justify-center py-12 gap-3">
@@ -608,51 +406,44 @@ export default function ChatPage() {
                   onKeyDown={(e) =>
                     e.key === "Enter" && loadConversation(conv._id)
                   }
-                  className={`
-                  group w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5
-                  text-left text-sm cursor-pointer
-                  transition-all duration-300 ease-out relative overflow-hidden
-                  ${activeConversationId === conv._id
+                  className={`group w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm cursor-pointer transition-all duration-300 ease-out relative overflow-hidden ${
+                    activeConversationId === conv._id
                       ? "bg-primary/10 text-foreground border border-primary/20 shadow-[0_2px_10px_color-mix(in_oklch,var(--primary),transparent_90%)]"
                       : "text-muted-foreground hover:text-foreground hover:bg-card/80 border border-transparent"
-                    }
-                `}
+                  }`}
                 >
                   <div
-                    className={`
-                    flex items-center justify-center w-7 h-7 rounded-lg shrink-0 transition-colors
-                    ${activeConversationId === conv._id
+                    className={`flex items-center justify-center w-7 h-7 rounded-lg shrink-0 transition-colors ${
+                      activeConversationId === conv._id
                         ? "bg-primary/15"
                         : "bg-muted/50 group-hover:bg-primary/10"
-                      }
-                  `}
+                    }`}
                   >
                     <MessageSquare
-                      className={`w-3.5 h-3.5 transition-colors ${activeConversationId === conv._id
-                        ? "text-primary"
-                        : "text-muted-foreground/50 group-hover:text-primary/70"
-                        }`}
+                      className={`w-3.5 h-3.5 transition-colors ${
+                        activeConversationId === conv._id
+                          ? "text-primary"
+                          : "text-muted-foreground/50 group-hover:text-primary/70"
+                      }`}
                     />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p
-                      className={`truncate text-[13px] leading-tight ${activeConversationId === conv._id
-                        ? "font-semibold"
-                        : "font-medium"
-                        }`}
+                      className={`truncate text-[13px] leading-tight ${
+                        activeConversationId === conv._id
+                          ? "font-semibold"
+                          : "font-medium"
+                      }`}
                     >
                       {conv.title}
                     </p>
                     <p className="text-[10px] opacity-50 mt-0.5">
-                      {timeAgo(conv.updatedAt)}
+                      {formatTimeAgo(conv.updatedAt, nowMs)}
                     </p>
                   </div>
                   <button
                     onClick={(e) => deleteConversation(conv._id, e)}
-                    className="
-                    opacity-0 group-hover:opacity-100 transition-all duration-200
-                    p-1.5 hover:bg-destructive/10 hover:text-destructive rounded-lg
-                  "
+                    className="opacity-0 group-hover:opacity-100 transition-all duration-200 p-1.5 hover:bg-destructive/10 hover:text-destructive rounded-lg"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -661,7 +452,6 @@ export default function ChatPage() {
             )}
           </div>
 
-          {/* Sidebar Footer */}
           <div className="px-4 py-3 border-t border-border/40">
             <p className="text-[10px] text-muted-foreground/40 text-center">
               {conversations.length} conversation
@@ -670,9 +460,7 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* ═══ MAIN CHAT AREA ═══ */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-          {/* Subtle background pattern */}
           <div
             className="absolute inset-0 pointer-events-none opacity-25"
             style={{
@@ -681,7 +469,7 @@ export default function ChatPage() {
               backgroundSize: "26px 26px",
             }}
           />
-          {/* Sidebar Toggle Button */}
+
           <div className="absolute top-4 left-4 z-20">
             <Button
               variant="outline"
@@ -697,14 +485,12 @@ export default function ChatPage() {
             </Button>
           </div>
 
-          {/* Messages area */}
           <div
             ref={chatContainerRef}
             onScroll={handleScroll}
             className="relative z-10 flex-1 overflow-y-auto scroll-smooth min-h-0"
           >
             {messages.length === 0 ? (
-              /* ── Empty state ── */
               <div className="flex flex-col items-center justify-center h-full max-w-4xl mx-auto text-center px-4 md:px-6 py-6 mt-8 md:mt-0">
                 <h2 className="text-xl md:text-2xl font-bold text-foreground mb-2 tracking-tight">
                   Hi! I&apos;m your Financial Advisor
@@ -715,34 +501,21 @@ export default function ChatPage() {
                   personalized advice.
                 </p>
 
-                {/* Prompt cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg">
                   {SUGGESTED_PROMPTS.map((sp) => {
                     const Icon = sp.icon;
                     return (
                       <button
                         key={sp.title}
-                        onClick={() => sendMessage(sp.prompt)}
-                        className="
-                        group relative flex items-start gap-3 p-4 rounded-2xl
-                        bg-card/60 border border-border/40
-                        hover:border-primary/40 hover:shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:-translate-y-0.5
-                        transition-all duration-300 text-left overflow-hidden
-                      "
-                        style={{
-                          backdropFilter: "blur(12px)",
-                        }}
+                        onClick={() => void sendMessage(sp.prompt)}
+                        className="group relative flex items-start gap-3 p-4 rounded-2xl bg-card/60 border border-border/40 hover:border-primary/40 hover:shadow-[0_8px_30px_rgb(0,0,0,0.04)] hover:-translate-y-0.5 transition-all duration-300 text-left overflow-hidden"
+                        style={{ backdropFilter: "blur(12px)" }}
                       >
-                        {/* Hover gradient overlay */}
                         <div
                           className={`absolute inset-0 bg-linear-to-br ${sp.gradient} opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
                         />
                         <div
-                          className={`
-                          relative z-10 flex items-center justify-center w-9 h-9 rounded-xl shrink-0
-                          bg-linear-to-br ${sp.gradient} transition-transform duration-300
-                          group-hover:scale-110
-                        `}
+                          className={`relative z-10 flex items-center justify-center w-9 h-9 rounded-xl shrink-0 bg-linear-to-br ${sp.gradient} transition-transform duration-300 group-hover:scale-110`}
                         >
                           <Icon className={`w-4 h-4 ${sp.iconColor}`} />
                         </div>
@@ -760,42 +533,38 @@ export default function ChatPage() {
                 </div>
               </div>
             ) : (
-              /* ── Messages ── */
               <div className="max-w-4xl mx-auto px-4 pt-14 pb-6 md:py-6 space-y-1">
                 {messages.map((msg, idx) => (
                   <div
                     key={idx}
-                    className={`flex gap-3 py-3 animate-in fade-in slide-in-from-bottom-2 duration-300 ${msg.role === "user" ? "justify-end" : "justify-start"
-                      }`}
+                    className={`flex gap-3 py-3 animate-in fade-in slide-in-from-bottom-2 duration-300 ${
+                      msg.role === "user" ? "justify-end" : "justify-start"
+                    }`}
                   >
-                    {/* Assistant avatar */}
                     {msg.role === "assistant" && (
                       <div className="shrink-0 mt-1">
                         <AssistantAvatar size="sm" />
                       </div>
                     )}
 
-                    {/* Message bubble */}
                     <div
-                      className={`
-                      max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3 transition-all
-                      ${msg.role === "user"
+                      className={`max-w-[90%] md:max-w-[78%] rounded-2xl px-4 py-3 transition-all ${
+                        msg.role === "user"
                           ? "rounded-br-[4px] text-primary-foreground shadow-md"
                           : "rounded-bl-[4px] border border-border/40 shadow-sm"
-                        }
-                    `}
+                      }`}
                       style={
                         msg.role === "user"
                           ? {
-                            background:
-                              "linear-gradient(135deg, var(--primary) 0%, color-mix(in oklch, var(--primary), black 20%) 100%)",
-                            boxShadow:
-                              "0 4px 15px color-mix(in oklch, var(--primary), transparent 60%)",
-                          }
+                              background:
+                                "linear-gradient(135deg, var(--primary) 0%, color-mix(in oklch, var(--primary), black 20%) 100%)",
+                              boxShadow:
+                                "0 4px 15px color-mix(in oklch, var(--primary), transparent 60%)",
+                            }
                           : {
-                            background:
-                              "color-mix(in oklch, var(--card), var(--background) 10%)",
-                          }
+                              background:
+                                "color-mix(in oklch, var(--card), var(--background) 10%)",
+                            }
                       }
                     >
                       {msg.role === "assistant" ? (
@@ -813,7 +582,6 @@ export default function ChatPage() {
                       )}
                     </div>
 
-                    {/* User avatar */}
                     {msg.role === "user" && (
                       <div className="shrink-0 mt-1">
                         <div
@@ -834,7 +602,6 @@ export default function ChatPage() {
             )}
           </div>
 
-          {/* Scroll-to-bottom button */}
           {showScrollBtn && (
             <div className="absolute bottom-32 left-1/2 -translate-x-1/2 z-20 animate-in fade-in slide-in-from-bottom-2 duration-200">
               <Button
@@ -848,24 +615,15 @@ export default function ChatPage() {
             </div>
           )}
 
-          {/* ── Input area ── */}
           <div
             className="relative z-10 px-4 py-4 md:pb-6"
             style={{
-              background: "linear-gradient(to top, var(--background) 40%, transparent)",
+              background:
+                "linear-gradient(to top, var(--background) 40%, transparent)",
             }}
           >
             <div className="max-w-4xl mx-auto">
-              {/* Input container with glow on focus */}
-              <div
-                className="
-                relative flex items-end gap-2
-                p-1.5 rounded-3xl border border-border/40
-                bg-card/60 backdrop-blur-xl shadow-lg
-                transition-all duration-300
-                focus-within:border-primary/50 focus-within:shadow-[0_8px_30px_color-mix(in_oklch,var(--primary),transparent_85%)] focus-within:-translate-y-1
-              "
-              >
+              <div className="relative flex items-end gap-2 p-1.5 rounded-3xl border border-border/40 bg-card/60 backdrop-blur-xl shadow-lg transition-all duration-300 focus-within:border-primary/50 focus-within:shadow-[0_8px_30px_color-mix(in_oklch,var(--primary),transparent_85%)] focus-within:-translate-y-1">
                 <textarea
                   ref={textareaRef}
                   value={input}
@@ -874,34 +632,26 @@ export default function ChatPage() {
                   placeholder="Ask about your finances…"
                   disabled={isStreaming}
                   rows={1}
-                  className="
-                  flex-1 resize-none rounded-2xl
-                  bg-transparent px-4 py-3 text-sm
-                  placeholder:text-muted-foreground/40
-                  focus:outline-none
-                  disabled:opacity-50 transition-all
-                  max-h-40 scrollbar-thin
-                  leading-relaxed
-                "
+                  className="flex-1 resize-none rounded-2xl bg-transparent px-4 py-3 text-sm placeholder:text-muted-foreground/40 focus:outline-none disabled:opacity-50 transition-all max-h-40 scrollbar-thin leading-relaxed"
                 />
                 <Button
-                  onClick={() => sendMessage()}
+                  onClick={() => void sendMessage()}
                   disabled={!input.trim() || isStreaming}
                   size="icon"
-                  className={`
-                  h-10 w-10 rounded-full shrink-0 flex items-center justify-center
-                  transition-all duration-300
-                  ${input.trim() && !isStreaming ? "hover:scale-105 active:scale-95" : "opacity-40 bg-muted cursor-not-allowed"}
-                `}
+                  className={`h-10 w-10 rounded-full shrink-0 flex items-center justify-center transition-all duration-300 ${
+                    input.trim() && !isStreaming
+                      ? "hover:scale-105 active:scale-95"
+                      : "opacity-40 bg-muted cursor-not-allowed"
+                  }`}
                   style={
                     input.trim() && !isStreaming
                       ? {
-                        background:
-                          "linear-gradient(135deg, var(--primary) 0%, color-mix(in oklch, var(--primary), black 20%) 100%)",
-                        boxShadow:
-                          "0 4px 15px color-mix(in oklch, var(--primary), transparent 50%)",
-                        color: "var(--primary-foreground)",
-                      }
+                          background:
+                            "linear-gradient(135deg, var(--primary) 0%, color-mix(in oklch, var(--primary), black 20%) 100%)",
+                          boxShadow:
+                            "0 4px 15px color-mix(in oklch, var(--primary), transparent 50%)",
+                          color: "var(--primary-foreground)",
+                        }
                       : { color: "var(--foreground)" }
                   }
                 >

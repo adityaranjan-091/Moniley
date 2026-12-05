@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
 import {
   BarChart,
@@ -13,9 +13,6 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
 } from "recharts";
 import {
   Loader2,
@@ -23,17 +20,12 @@ import {
   TrendingUp,
   TrendingDown,
   PiggyBank,
-  ArrowUpRight,
-  ArrowDownRight,
   Receipt,
   Target,
   Flame,
   BarChart3,
   Activity,
 } from "lucide-react";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-
 import {
   Card,
   CardContent,
@@ -49,71 +41,34 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  BreakdownPieCard,
+  InsightCard,
+  SummaryCard,
+} from "@/components/reports/ReportCards";
 import { useAuth } from "@/hooks/use-auth";
-
-// ─── Types ───
-
-type ReportData = {
-  summary: { income: number; expense: number; net: number };
-  comparison: { income: number; expense: number; net: number };
-  chartData: Array<{ name: string; income: number; expense: number }>;
-  categoryBreakdown: Array<{ name: string; value: number; color: string }>;
-  incomeBreakdown: Array<{ name: string; value: number; color: string }>;
-  topTransactions: Array<{
-    _id: string;
-    description: string;
-    category: string;
-    amount: number;
-    date: string;
-  }>;
-  insights: {
-    savingsRate: number;
-    dailyAverageExpense: number;
-    dailyAverageIncome: number;
-    highestSpendPeriod: { name: string; amount: number };
-    totalTransactions: number;
-    incomeTransactions: number;
-    expenseTransactions: number;
-  };
-  period: { type: string; month: number; year: number };
-};
-
-// ─── Main Component ───
+import { apiFetch } from "@/lib/client/api-client";
+import { exportReportPdf } from "@/lib/client/pdf-export";
+import type { ReportData } from "@/lib/types";
 
 export default function ReportsPage() {
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [reportType, setReportType] = useState<"monthly" | "yearly">("monthly");
-  const [selectedMonth, setSelectedMonth] = useState<string>(
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     String(new Date().getMonth()),
   );
-  const [selectedYear, setSelectedYear] = useState<string>(
+  const [selectedYear, setSelectedYear] = useState<string>(() =>
     String(new Date().getFullYear()),
   );
   const [chartView, setChartView] = useState<"bar" | "area">("bar");
   const [data, setData] = useState<ReportData | null>(null);
 
-  const reportRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchReport();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, reportType, selectedMonth, selectedYear]);
-
-  async function fetchReport() {
+  const fetchReport = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
     try {
-      setLoading(true);
-      const email = user?.email;
-      if (!email) return;
-
       const queryParams = new URLSearchParams({
-        userId: email,
         type: reportType,
         year: selectedYear,
       });
@@ -122,7 +77,7 @@ export default function ReportsPage() {
         queryParams.append("month", selectedMonth);
       }
 
-      const res = await fetch(`/api/reports?${queryParams.toString()}`);
+      const res = await apiFetch(`/api/reports?${queryParams.toString()}`);
       const json = await res.json();
       if (json.success) {
         setData(json.data);
@@ -132,94 +87,15 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [reportType, selectedMonth, selectedYear, user]);
 
-  const handleExportPDF = () => {
-    if (!data) return;
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchReport(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchReport, user]);
 
-    const doc = new jsPDF();
-    const dateStr =
-      reportType === "monthly"
-        ? `${format(new Date(parseInt(selectedYear), parseInt(selectedMonth)), "MMMM yyyy")}`
-        : `${selectedYear}`;
-
-    // Title
-    doc.setFontSize(22);
-    doc.setTextColor(34, 34, 34);
-    doc.text(`Financial Report`, 14, 20);
-    doc.setFontSize(12);
-    doc.setTextColor(100, 100, 100);
-    doc.text(dateStr, 14, 28);
-
-    // Summary
-    doc.setFontSize(14);
-    doc.setTextColor(34, 34, 34);
-    doc.text("Summary", 14, 40);
-
-    const summaryData = [
-      ["Total Income", `₹${data.summary.income.toLocaleString()}`],
-      ["Total Expenses", `₹${data.summary.expense.toLocaleString()}`],
-      ["Net Savings", `₹${data.summary.net.toLocaleString()}`],
-      ["Savings Rate", `${data.insights.savingsRate}%`],
-      [
-        "Daily Avg Expense",
-        `₹${data.insights.dailyAverageExpense.toLocaleString()}`,
-      ],
-      ["Total Transactions", `${data.insights.totalTransactions}`],
-    ];
-
-    autoTable(doc, {
-      startY: 44,
-      head: [["Metric", "Value"]],
-      body: summaryData,
-      theme: "grid",
-      headStyles: { fillColor: [16, 185, 129] },
-    });
-
-    // Expense Breakdown
-    if (data.categoryBreakdown?.length > 0) {
-      const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 90;
-      doc.setFontSize(14);
-      doc.text("Expense Breakdown", 14, finalY + 12);
-
-      autoTable(doc, {
-        startY: finalY + 16,
-        head: [["Category", "Amount"]],
-        body: data.categoryBreakdown.map((item) => [
-          item.name,
-          `₹${item.value.toLocaleString()}`,
-        ]),
-        theme: "grid",
-        headStyles: { fillColor: [244, 63, 94] },
-      });
-    }
-
-    // Top Expenses
-    if (data.topTransactions?.length > 0) {
-      const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 140;
-      doc.setFontSize(14);
-      doc.text("Top Expenses", 14, finalY + 12);
-
-      autoTable(doc, {
-        startY: finalY + 16,
-        head: [["Description", "Category", "Amount", "Date"]],
-        body: data.topTransactions.map((t) => [
-          t.description,
-          t.category,
-          `₹${t.amount.toLocaleString()}`,
-          new Date(t.date).toLocaleDateString(),
-        ]),
-        theme: "grid",
-        headStyles: { fillColor: [139, 92, 246] },
-      });
-    }
-
-    doc.save(
-      `moniley-report-${reportType}-${selectedYear}${reportType === "monthly" ? `-${parseInt(selectedMonth) + 1}` : ""}.pdf`,
-    );
-  };
-
-  if (loading && !data) {
+  if ((authLoading || loading) && !data) {
     return (
       <div className="flex items-center justify-center h-96">
         <div className="flex flex-col items-center gap-3">
@@ -235,14 +111,13 @@ export default function ReportsPage() {
   const periodLabel =
     reportType === "monthly"
       ? format(
-          new Date(parseInt(selectedYear), parseInt(selectedMonth)),
+          new Date(parseInt(selectedYear, 10), parseInt(selectedMonth, 10)),
           "MMMM yyyy",
         )
       : selectedYear;
 
   return (
-    <div className="space-y-6" ref={reportRef}>
-      {/* ── Header & Controls ── */}
+    <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">
@@ -251,7 +126,10 @@ export default function ReportsPage() {
           <p className="text-muted-foreground mt-1">
             {data ? (
               <>
-                Insights for <span className="font-medium text-foreground">{periodLabel}</span>
+                Insights for{" "}
+                <span className="font-medium text-foreground">
+                  {periodLabel}
+                </span>
               </>
             ) : (
               "Visualize your financial health."
@@ -304,7 +182,11 @@ export default function ReportsPage() {
           )}
 
           <Button
-            onClick={handleExportPDF}
+            onClick={() =>
+              data &&
+              exportReportPdf(data, reportType, selectedYear, selectedMonth)
+            }
+            disabled={!data}
             variant="outline"
             size="sm"
             className="gap-1.5"
@@ -318,7 +200,6 @@ export default function ReportsPage() {
 
       {data && (
         <>
-          {/* ── Summary Cards ── */}
           <div className="grid gap-4 md:grid-cols-3">
             <SummaryCard
               title="Total Income"
@@ -346,7 +227,6 @@ export default function ReportsPage() {
             />
           </div>
 
-          {/* ── Insight Cards ── */}
           <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
             <InsightCard
               title="Savings Rate"
@@ -369,8 +249,8 @@ export default function ReportsPage() {
             />
             <InsightCard
               title="Daily Avg Spend"
-              value={`₹${data.insights.dailyAverageExpense.toLocaleString()}`}
-              subtitle={`₹${data.insights.dailyAverageIncome.toLocaleString()} avg income`}
+              value={`₹${data.insights.dailyAverageExpense.toLocaleString("en-IN")}`}
+              subtitle={`₹${data.insights.dailyAverageIncome.toLocaleString("en-IN")} avg income`}
               icon={<Activity className="h-4 w-4" />}
               accent="text-blue-500"
             />
@@ -390,7 +270,7 @@ export default function ReportsPage() {
               value={data.insights.highestSpendPeriod.name}
               subtitle={
                 data.insights.highestSpendPeriod.amount > 0
-                  ? `₹${data.insights.highestSpendPeriod.amount.toLocaleString()} spent`
+                  ? `₹${data.insights.highestSpendPeriod.amount.toLocaleString("en-IN")} spent`
                   : "No spending data"
               }
               icon={<Flame className="h-4 w-4" />}
@@ -398,7 +278,6 @@ export default function ReportsPage() {
             />
           </div>
 
-          {/* ── Trend Chart ── */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <div>
@@ -490,19 +369,20 @@ export default function ReportsPage() {
                         fontSize={11}
                         tickLine={false}
                         axisLine={false}
-                        tickFormatter={(value) => `₹${value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value}`}
+                        tickFormatter={(value) =>
+                          `₹${value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value}`
+                        }
                       />
                       <Tooltip
                         cursor={{ fill: "hsl(var(--muted) / 0.3)" }}
                         contentStyle={{
                           borderRadius: "10px",
                           border: "1px solid hsl(var(--border))",
-                          boxShadow:
-                            "0 4px 12px -2px rgb(0 0 0 / 0.1)",
+                          boxShadow: "0 4px 12px -2px rgb(0 0 0 / 0.1)",
                           fontSize: "13px",
                         }}
                         formatter={(value) => [
-                          `₹${Number(value || 0).toLocaleString()}`,
+                          `₹${Number(value || 0).toLocaleString("en-IN")}`,
                         ]}
                       />
                       <Legend />
@@ -576,18 +456,19 @@ export default function ReportsPage() {
                         fontSize={11}
                         tickLine={false}
                         axisLine={false}
-                        tickFormatter={(value) => `₹${value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value}`}
+                        tickFormatter={(value) =>
+                          `₹${value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value}`
+                        }
                       />
                       <Tooltip
                         contentStyle={{
                           borderRadius: "10px",
                           border: "1px solid hsl(var(--border))",
-                          boxShadow:
-                            "0 4px 12px -2px rgb(0 0 0 / 0.1)",
+                          boxShadow: "0 4px 12px -2px rgb(0 0 0 / 0.1)",
                           fontSize: "13px",
                         }}
                         formatter={(value) => [
-                          `₹${Number(value || 0).toLocaleString()}`,
+                          `₹${Number(value || 0).toLocaleString("en-IN")}`,
                         ]}
                       />
                       <Legend />
@@ -614,166 +495,25 @@ export default function ReportsPage() {
             </CardContent>
           </Card>
 
-          {/* ── Breakdown Charts Row ── */}
           <div className="grid gap-4 md:grid-cols-2">
-            {/* Expense Breakdown */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <div className="h-2 w-2 rounded-full bg-rose-500" />
-                  Expense Breakdown
-                </CardTitle>
-                <CardDescription>Where your money went</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {data.categoryBreakdown.length === 0 ? (
-                  <div className="flex h-48 items-center justify-center text-muted-foreground text-sm">
-                    No expenses recorded.
-                  </div>
-                ) : (
-                  <div className="flex flex-col lg:flex-row items-center gap-4">
-                    <div className="w-full lg:w-1/2">
-                      <ResponsiveContainer width="100%" height={220}>
-                        <PieChart>
-                          <Pie
-                            data={data.categoryBreakdown}
-                            cx="50%"
-                            cy="50%"
-                            innerRadius={50}
-                            outerRadius={85}
-                            paddingAngle={3}
-                            dataKey="value"
-                          >
-                            {data.categoryBreakdown.map(
-                              (entry, index) => (
-                                <Cell
-                                  key={`exp-${index}`}
-                                  fill={entry.color}
-                                />
-                              ),
-                            )}
-                          </Pie>
-                          <Tooltip
-                            formatter={(value) =>
-                              `₹${Number(value ?? 0).toLocaleString()}`
-                            }
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="w-full lg:w-1/2 space-y-2">
-                      {data.categoryBreakdown.map((item, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center justify-between text-sm"
-                        >
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="h-2.5 w-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: item.color }}
-                            />
-                            <span className="truncate max-w-36">
-                              {item.name}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium">
-                              ₹{item.value.toLocaleString()}
-                            </span>
-                            <span className="text-muted-foreground text-xs w-10 text-right">
-                              {data.summary.expense > 0
-                                ? `${((item.value / data.summary.expense) * 100).toFixed(0)}%`
-                                : "0%"}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* Income Breakdown */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <div className="h-2 w-2 rounded-full bg-emerald-500" />
-                  Income Sources
-                </CardTitle>
-                <CardDescription>Where your money came from</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {data.incomeBreakdown.length === 0 ? (
-                  <div className="flex h-48 items-center justify-center text-muted-foreground text-sm">
-                    No income recorded.
-                  </div>
-                ) : (
-                  <div className="flex flex-col lg:flex-row items-center gap-4">
-                    <div className="w-full lg:w-1/2">
-                      <ResponsiveContainer width="100%" height={220}>
-                        <PieChart>
-                          <Pie
-                            data={data.incomeBreakdown}
-                            cx="50%"
-                            cy="50%"
-                            innerRadius={50}
-                            outerRadius={85}
-                            paddingAngle={3}
-                            dataKey="value"
-                          >
-                            {data.incomeBreakdown.map(
-                              (entry, index) => (
-                                <Cell
-                                  key={`inc-${index}`}
-                                  fill={entry.color}
-                                />
-                              ),
-                            )}
-                          </Pie>
-                          <Tooltip
-                            formatter={(value) =>
-                              `₹${Number(value ?? 0).toLocaleString()}`
-                            }
-                          />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="w-full lg:w-1/2 space-y-2">
-                      {data.incomeBreakdown.map((item, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center justify-between text-sm"
-                        >
-                          <div className="flex items-center gap-2">
-                            <div
-                              className="h-2.5 w-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: item.color }}
-                            />
-                            <span className="truncate max-w-36">
-                              {item.name}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium">
-                              ₹{item.value.toLocaleString()}
-                            </span>
-                            <span className="text-muted-foreground text-xs w-10 text-right">
-                              {data.summary.income > 0
-                                ? `${((item.value / data.summary.income) * 100).toFixed(0)}%`
-                                : "0%"}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <BreakdownPieCard
+              title="Expense Breakdown"
+              description="Where your money went"
+              dotColorClass="bg-rose-500"
+              emptyLabel="No expenses recorded."
+              items={data.categoryBreakdown}
+              total={data.summary.expense}
+            />
+            <BreakdownPieCard
+              title="Income Sources"
+              description="Where your money came from"
+              dotColorClass="bg-emerald-500"
+              emptyLabel="No income recorded."
+              items={data.incomeBreakdown}
+              total={data.summary.income}
+            />
           </div>
 
-          {/* ── Top Expenses Table ── */}
           {data.topTransactions.length > 0 && (
             <Card>
               <CardHeader>
@@ -790,9 +530,7 @@ export default function ReportsPage() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b text-muted-foreground">
-                        <th className="text-left font-medium py-2.5 pr-4">
-                          #
-                        </th>
+                        <th className="text-left font-medium py-2.5 pr-4">#</th>
                         <th className="text-left font-medium py-2.5 pr-4">
                           Description
                         </th>
@@ -802,9 +540,7 @@ export default function ReportsPage() {
                         <th className="text-right font-medium py-2.5 pr-4">
                           Amount
                         </th>
-                        <th className="text-right font-medium py-2.5">
-                          Date
-                        </th>
+                        <th className="text-right font-medium py-2.5">Date</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -825,7 +561,7 @@ export default function ReportsPage() {
                             </span>
                           </td>
                           <td className="py-3 pr-4 text-right font-semibold text-rose-500">
-                            ₹{t.amount.toLocaleString()}
+                            ₹{t.amount.toLocaleString("en-IN")}
                           </td>
                           <td className="py-3 text-right text-muted-foreground">
                             {new Date(t.date).toLocaleDateString("en-IN", {
@@ -856,122 +592,5 @@ export default function ReportsPage() {
         </div>
       )}
     </div>
-  );
-}
-
-// ─── Summary Card Component ───
-
-function SummaryCard({
-  title,
-  value,
-  prevValue,
-  icon,
-  color,
-  invertComparison,
-}: {
-  title: string;
-  value: number;
-  prevValue: number;
-  icon: React.ReactNode;
-  color: "emerald" | "rose" | "blue";
-  invertComparison: boolean;
-}) {
-  const diff = value - prevValue;
-  const percentage =
-    prevValue !== 0 ? (diff / Math.abs(prevValue)) * 100 : 0;
-
-  // For expenses, an increase is bad (show red), a decrease is good (show green)
-  // For income/savings, an increase is good (show green), a decrease is bad (show red)
-  const isGood = invertComparison ? diff <= 0 : diff >= 0;
-
-  const colorMap = {
-    emerald: {
-      bg: "bg-emerald-500/10",
-      text: "text-emerald-600 dark:text-emerald-400",
-      icon: "text-emerald-500",
-    },
-    rose: {
-      bg: "bg-rose-500/10",
-      text: "text-rose-600 dark:text-rose-400",
-      icon: "text-rose-500",
-    },
-    blue: {
-      bg: "bg-blue-500/10",
-      text: "text-blue-600 dark:text-blue-400",
-      icon: "text-blue-500",
-    },
-  };
-
-  const c = colorMap[color];
-
-  return (
-    <Card className="relative overflow-hidden">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
-          {title}
-        </CardTitle>
-        <div className={`p-1.5 rounded-lg ${c.bg}`}>
-          <span className={c.icon}>{icon}</span>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className={`text-2xl font-bold ${c.text}`}>
-          ₹{Math.abs(value).toLocaleString()}
-        </div>
-        {prevValue !== 0 && percentage !== 0 && (
-          <div className="flex items-center gap-1 mt-1.5">
-            {isGood ? (
-              <ArrowUpRight className="h-3.5 w-3.5 text-emerald-500" />
-            ) : (
-              <ArrowDownRight className="h-3.5 w-3.5 text-rose-500" />
-            )}
-            <span
-              className={`text-xs font-medium ${isGood ? "text-emerald-500" : "text-rose-500"}`}
-            >
-              {Math.abs(percentage).toFixed(1)}%
-            </span>
-            <span className="text-xs text-muted-foreground">
-              vs last period
-            </span>
-          </div>
-        )}
-        {prevValue === 0 && (
-          <p className="text-xs text-muted-foreground mt-1.5">
-            No prior data to compare
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-// ─── Insight Card Component ───
-
-function InsightCard({
-  title,
-  value,
-  subtitle,
-  icon,
-  accent,
-}: {
-  title: string;
-  value: string;
-  subtitle: string;
-  icon: React.ReactNode;
-  accent: string;
-}) {
-  return (
-    <Card>
-      <CardContent className="pt-5 pb-4">
-        <div className="flex items-center gap-2 text-muted-foreground mb-2">
-          <span className={accent}>{icon}</span>
-          <span className="text-xs font-medium uppercase tracking-wider">
-            {title}
-          </span>
-        </div>
-        <div className={`text-xl font-bold ${accent}`}>{value}</div>
-        <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>
-      </CardContent>
-    </Card>
   );
 }

@@ -3,7 +3,6 @@
 import { useEffect, useState, FormEvent, ChangeEvent, JSX } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
 

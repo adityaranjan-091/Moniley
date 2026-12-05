@@ -1,9 +1,10 @@
 "use client";
 
-
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Download, AlertTriangle, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { Download, AlertTriangle, FileText } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,94 +16,75 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import { downloadTransactionsCsv } from "@/lib/client/csv-export";
 
 export default function DataSettingsPage() {
   const { user, deleteCurrentUser } = useAuth();
   const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleExportCSV = async () => {
+    if (!user) return;
+    setStatusMessage(null);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      const res = await fetch(`/api/transactions?userId=${email}`);
+      const res = await apiFetch("/api/transactions");
       const json = await res.json();
 
-      if (json.success && json.transactions) {
-        const headers = ["Date", "Description", "Category", "Type", "Amount"];
-        const escapeCsv = (val: string | number | null | undefined) => `"${String(val || "").replace(/"/g, '""')}"`;
-        const rows = json.transactions.map((t: { date?: string; createdAt?: string; description?: string; category?: string; type?: string; amount: number }) => [
-          escapeCsv(t.date ? new Date(t.date).toLocaleDateString() : (t.createdAt ? new Date(t.createdAt).toLocaleDateString() : "")),
-          escapeCsv(t.description),
-          escapeCsv(t.category),
-          escapeCsv(t.type),
-          t.amount, // amount is a number, safe without quotes
-        ]);
-
-        const csvContent = [
-          headers.join(","),
-          ...rows.map((row: (string | number)[]) => row.join(",")),
-        ].join("\n");
-
-        const blob = new Blob([csvContent], {
-          type: "text/csv;charset=utf-8;",
-        });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.setAttribute("href", url);
-        link.setAttribute("download", "transactions.csv");
-        link.style.visibility = "hidden";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+      if (json.success && Array.isArray(json.transactions)) {
+        downloadTransactionsCsv(json.transactions);
+      } else {
+        setStatusMessage("No transactions available to export.");
       }
     } catch (error) {
       console.error(error);
-      alert("Failed to export data");
+      setStatusMessage("Failed to export data.");
     }
   };
 
   const handleResetData = async () => {
-    if (
-      !confirm(
-        "Are you sure? This will delete all your transactions, budgets, and goals.",
-      )
-    )
-      return;
+    setBusy(true);
+    setStatusMessage(null);
     try {
-      const res = await fetch("/api/settings/data?type=reset", {
+      const res = await apiFetch("/api/settings/data?type=reset", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user?.email }),
       });
       if (res.ok) {
-        alert("Data reset successfully.");
-        window.location.reload();
+        setStatusMessage("Data reset successfully.");
+        router.refresh();
+      } else {
+        setStatusMessage("Failed to reset data.");
       }
     } catch (error) {
       console.error(error);
+      setStatusMessage("Failed to reset data.");
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleDeleteAccount = async () => {
+    if (!user) return;
+    setBusy(true);
+    setStatusMessage(null);
     try {
+      const token = await user.getIdToken();
       await deleteCurrentUser();
-      const res = await fetch("/api/settings/data?type=account", {
+      await fetch("/api/settings/data?type=account", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user?.email }),
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true,
       });
-      if (res.ok) {
-        alert("Account deleted.");
-        router.push("/login"); // or signout
-      }
+      router.push("/login");
     } catch (error) {
       console.error(error);
-      alert(
-        error instanceof Error ? error.message : "Failed to delete account",
+      setStatusMessage(
+        error instanceof Error ? error.message : "Failed to delete account.",
       );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -115,6 +97,12 @@ export default function DataSettingsPage() {
         </p>
       </div>
       <Separator />
+
+      {statusMessage && (
+        <div className="rounded-lg border bg-muted/40 px-4 py-2.5 text-sm text-foreground">
+          {statusMessage}
+        </div>
+      )}
 
       <div className="space-y-4">
         <h4 className="text-sm font-medium">Export Data</h4>
@@ -146,7 +134,7 @@ export default function DataSettingsPage() {
           Danger Zone
         </h4>
         <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium">Reset Data</p>
               <p className="text-xs text-muted-foreground">
@@ -155,7 +143,7 @@ export default function DataSettingsPage() {
             </div>
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="destructive" size="sm">
+                <Button variant="destructive" size="sm" disabled={busy}>
                   Reset Data
                 </Button>
               </AlertDialogTrigger>
@@ -180,7 +168,7 @@ export default function DataSettingsPage() {
             </AlertDialog>
           </div>
           <Separator className="bg-destructive/20" />
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium">Delete Account</p>
               <p className="text-xs text-muted-foreground">
@@ -189,7 +177,7 @@ export default function DataSettingsPage() {
             </div>
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="destructive" size="sm">
+                <Button variant="destructive" size="sm" disabled={busy}>
                   Delete Account
                 </Button>
               </AlertDialogTrigger>

@@ -2,7 +2,6 @@
 
 import React, {
   createContext,
-  useContext,
   useEffect,
   useState,
   type ReactNode,
@@ -62,6 +61,7 @@ export default function FirebaseAuthProvider({
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [, setProfileVersion] = useState(0);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -71,6 +71,25 @@ export default function FirebaseAuthProvider({
 
     return unsubscribe;
   }, []);
+
+  const syncUserRecord = async (firebaseUser: User, explicitName?: string) => {
+    try {
+      const token = await firebaseUser.getIdToken();
+      await fetch("/api/profile", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: explicitName || firebaseUser.displayName || "",
+          image: firebaseUser.photoURL || "",
+        }),
+      });
+    } catch (err) {
+      console.error("Failed to sync user profile:", err);
+    }
+  };
 
   const signInWithEmail = async (email: string, password: string) => {
     await signInWithEmailAndPassword(auth, email, password);
@@ -83,10 +102,13 @@ export default function FirebaseAuthProvider({
       password,
     );
     await updateProfile(credential.user, { displayName: name });
+    setProfileVersion((v) => v + 1);
+    await syncUserRecord(credential.user, name);
   };
 
   const signInWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
+    const credential = await signInWithPopup(auth, googleProvider);
+    await syncUserRecord(credential.user);
   };
 
   const signOut = async ({ redirectTo = "/login" }: SignOutParams = {}) => {
@@ -100,6 +122,7 @@ export default function FirebaseAuthProvider({
     }
 
     await updateProfile(auth.currentUser, { displayName: name });
+    setProfileVersion((v) => v + 1);
   };
 
   const changePassword = async (

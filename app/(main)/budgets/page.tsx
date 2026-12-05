@@ -1,59 +1,39 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import AddBudgetModal from "@/components/Budgets/AddBudgetModal";
+import AddBudgetModal from "@/components/budgets/AddBudgetModal";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { BudgetWithStats } from "@/lib/types";
 
-type Budget = {
-  _id: string;
-  category: string;
-  amount: number;
-  spent: number;
-  percentage: number;
-};
-
-type Category = {
+type CategoryOption = {
   _id: string;
   name: string;
 };
 
 export default function BudgetsPage() {
   const { user, loading: authLoading } = useAuth();
-  const [budgets, setBudgets] = useState<Budget[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]); // For the dropdown
+  const [budgets, setBudgets] = useState<BudgetWithStats[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      // Parallel Fetch: Budgets & Categories (Expense only for budgets)
       const [budgetsRes, catsRes] = await Promise.all([
-        fetch(`/api/budgets?userId=${encodeURIComponent(email)}`),
-        fetch(
-          `/api/categories?userId=${encodeURIComponent(email)}&type=expense`,
-        ),
+        apiFetch("/api/budgets"),
+        apiFetch("/api/categories?type=expense"),
       ]);
 
-      const budgetsJson = await budgetsRes.json();
-      const catsJson = await catsRes.json();
+      const [budgetsJson, catsJson] = await Promise.all([
+        budgetsRes.json(),
+        catsRes.json(),
+      ]);
 
       if (budgetsJson.success) setBudgets(budgetsJson.budgets);
       if (catsJson.success) setCategories(catsJson.categories);
@@ -62,24 +42,27 @@ export default function BudgetsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [user]);
+
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
 
   const handleAddBudget = async (newBudget: {
     category: string;
     amount: number;
   }) => {
     try {
-      const res = await fetch("/api/budgets", {
+      const res = await apiFetch("/api/budgets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user?.email,
-          ...newBudget,
-        }),
+        body: JSON.stringify(newBudget),
       });
       const json = await res.json();
       if (json.success) {
-        fetchData(); // Refresh to get updated calculations
+        await fetchData();
       }
     } catch (e) {
       console.error("Failed to add budget", e);
@@ -89,7 +72,9 @@ export default function BudgetsPage() {
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this budget?")) return;
     try {
-      const res = await fetch(`/api/budgets?id=${id}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/budgets?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
       if (res.ok) {
         setBudgets((prev) => prev.filter((b) => b._id !== id));
       }
@@ -99,9 +84,9 @@ export default function BudgetsPage() {
   };
 
   const getProgressColor = (percentage: number) => {
-    if (percentage >= 100) return "#EF4444"; // Red
-    if (percentage >= 80) return "#F59E0B"; // Amber/Yellow
-    return "#10B981"; // Emerald/Green
+    if (percentage >= 100) return "#EF4444";
+    if (percentage >= 80) return "#F59E0B";
+    return "#10B981";
   };
 
   return (
@@ -121,7 +106,7 @@ export default function BudgetsPage() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
+        {authLoading || loading ? (
           <div className="col-span-full py-12 text-center text-muted-foreground">
             Loading...
           </div>
@@ -145,7 +130,7 @@ export default function BudgetsPage() {
                       {budget.category}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                      Limit: ₹{budget.amount.toLocaleString()}
+                      Limit: ₹{budget.amount.toLocaleString("en-IN")}
                     </p>
                   </div>
                   <Button
@@ -167,7 +152,7 @@ export default function BudgetsPage() {
                           : "text-muted-foreground"
                       }
                     >
-                      ₹{budget.spent.toLocaleString()} spent
+                      ₹{budget.spent.toLocaleString("en-IN")} spent
                     </span>
                     <span className="font-medium text-muted-foreground">
                       {budget.percentage.toFixed(0)}%
@@ -185,7 +170,7 @@ export default function BudgetsPage() {
                       <AlertTriangle className="h-3 w-3" />
                       <span>
                         Over budget by ₹
-                        {(budget.spent - budget.amount).toLocaleString()}
+                        {(budget.spent - budget.amount).toLocaleString("en-IN")}
                       </span>
                     </div>
                   )}

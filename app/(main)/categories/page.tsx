@@ -1,87 +1,72 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import AddCategoryModal from "@/components/Categories/AddCategoryModal";
+import AddCategoryModal from "@/components/categories/AddCategoryModal";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { TransactionType } from "@/lib/types";
 
-type Category = {
+type CategoryWithStats = {
   _id: string;
   name: string;
-  type: "income" | "expense";
+  type: TransactionType;
   color: string;
   icon: string;
-};
-
-type Transaction = {
-  amount: number;
-  category: string;
-  type: "income" | "expense";
+  spent: number;
+  percentage: number;
 };
 
 export default function CategoriesPage() {
   const { user, loading: authLoading } = useAuth();
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [activeTab, setActiveTab] = useState<"expense" | "income">("expense");
+  const [categories, setCategories] = useState<CategoryWithStats[]>([]);
+  const [activeTab, setActiveTab] = useState<TransactionType>("expense");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, activeTab]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      // Parallel Fetch: Categories & Transactions
-      const [catRes, transRes] = await Promise.all([
-        fetch(
-          `/api/categories?userId=${encodeURIComponent(email)}&type=${activeTab}`,
-        ),
-        fetch(
-          `/api/transactions?userId=${encodeURIComponent(email)}&type=${activeTab}`,
-        ),
-      ]);
-
-      const catJson = await catRes.json();
-      const transJson = await transRes.json();
-
-      if (catJson.success) setCategories(catJson.categories);
-      if (transJson.success) setTransactions(transJson.transactions);
+      const res = await apiFetch(
+        `/api/categories?type=${activeTab}&includeStats=true`,
+      );
+      const json = await res.json();
+      if (json.success) {
+        setCategories(json.categories || []);
+      }
     } catch (e) {
-      console.error("Failed to load data", e);
+      console.error("Failed to load categories", e);
     } finally {
       setLoading(false);
     }
-  }
+  }, [activeTab, user]);
 
-  const handleAddCategory = async (newCat: { name: string; color: string; icon: string }) => {
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
+
+  const handleAddCategory = async (newCat: {
+    name: string;
+    color: string;
+    icon: string;
+  }) => {
     try {
-      const res = await fetch("/api/categories", {
+      const res = await apiFetch("/api/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: user?.email,
           type: activeTab,
           ...newCat,
         }),
       });
       const json = await res.json();
       if (json.success) {
-        setCategories((prev) => [...prev, json.category]);
+        await fetchData();
       }
     } catch (e) {
       console.error("Failed to add category", e);
@@ -91,7 +76,10 @@ export default function CategoriesPage() {
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this category?")) return;
     try {
-      const res = await fetch(`/api/categories?id=${id}`, { method: "DELETE" });
+      const res = await apiFetch(
+        `/api/categories?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
       if (res.ok) {
         setCategories((prev) => prev.filter((c) => c._id !== id));
       }
@@ -99,19 +87,6 @@ export default function CategoriesPage() {
       console.error(e);
     }
   };
-
-  // Calculate Analytics
-  const totalSpent = transactions.reduce((sum, t) => sum + t.amount, 0);
-  const categoryStats = categories.map((cat) => {
-    const spent = transactions
-      .filter((t) => t.category === cat.name) // Simple name matching for now
-      .reduce((sum, t) => sum + t.amount, 0);
-    return {
-      ...cat,
-      spent,
-      percentage: totalSpent ? (spent / totalSpent) * 100 : 0,
-    };
-  });
 
   return (
     <div className="mx-auto max-w-5xl space-y-8">
@@ -127,7 +102,6 @@ export default function CategoriesPage() {
         </Button>
       </div>
 
-      {/* Tabs */}
       <div className="flex space-x-1 rounded-xl bg-muted p-1 w-fit">
         {(["expense", "income"] as const).map((tab) => (
           <button
@@ -144,18 +118,17 @@ export default function CategoriesPage() {
         ))}
       </div>
 
-      {/* Content Grid */}
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
+        {authLoading || loading ? (
           <div className="col-span-full py-12 text-center text-muted-foreground">
             Loading...
           </div>
-        ) : categoryStats.length === 0 ? (
+        ) : categories.length === 0 ? (
           <div className="col-span-full py-12 text-center text-muted-foreground border-2 border-dashed rounded-xl">
             No categories found. Create one to get started.
           </div>
         ) : (
-          categoryStats.map((cat) => (
+          categories.map((cat) => (
             <div
               key={cat._id}
               className="group relative overflow-hidden rounded-xl border bg-card p-5 shadow-sm transition-all hover:shadow-md"
@@ -177,7 +150,7 @@ export default function CategoriesPage() {
                     </h3>
                     <p className="text-xs text-muted-foreground">
                       {activeTab === "expense" ? "Spent" : "Earned"}: ₹
-                      {cat.spent.toLocaleString()}
+                      {cat.spent.toLocaleString("en-IN")}
                     </p>
                   </div>
                 </div>

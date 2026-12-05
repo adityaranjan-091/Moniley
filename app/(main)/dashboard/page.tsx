@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Wallet,
@@ -18,24 +18,10 @@ import {
   Legend,
 } from "recharts";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { DashboardData } from "@/lib/types";
 
-type DashboardData = {
-  totalBalance: number;
-  monthlyIncome: number;
-  monthlyExpense: number;
-  netSavings: number;
-  expenseBreakdown: Array<{ name: string; value: number; color: string }>;
-  recentTransactions: Array<{
-    _id: string;
-    description: string;
-    amount: number;
-    type: "income" | "expense";
-    date: string;
-    category: string;
-  }>;
-};
-
-export default function DashboardPage() {
+function DashboardContent() {
   const { user, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
   const search = searchParams.get("search") || "";
@@ -43,24 +29,12 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, search]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      const res = await fetch(
-        `/api/dashboard?userId=${encodeURIComponent(email)}&search=${encodeURIComponent(search)}`,
+      const res = await apiFetch(
+        `/api/dashboard?search=${encodeURIComponent(search)}`,
       );
       const json = await res.json();
       if (json.success) {
@@ -71,9 +45,15 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [search, user]);
 
-  if (loading) {
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
+
+  if (authLoading || loading) {
     return (
       <div className="p-8 text-center text-muted-foreground">
         Loading dashboard...
@@ -93,7 +73,6 @@ export default function DashboardPage() {
     <div className="space-y-8">
       <h1 className="text-3xl font-bold">Welcome to Moniley</h1>
 
-      {/* Top Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatsCard
           title="Total Balance"
@@ -120,9 +99,8 @@ export default function DashboardPage() {
         />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-        {/* Recent Transactions (Left 4 cols) */}
-        <Card className="col-span-4">
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-7">
+        <Card className="lg:col-span-4">
           <CardHeader>
             <CardTitle>Recent Transactions</CardTitle>
           </CardHeader>
@@ -150,7 +128,7 @@ export default function DashboardPage() {
                       className={`font-medium ${t.type === "income" ? "text-emerald-500" : ""}`}
                     >
                       {t.type === "income" ? "+" : "-"}₹
-                      {t.amount.toLocaleString()}
+                      {t.amount.toLocaleString("en-IN")}
                     </div>
                   </div>
                 ))
@@ -159,8 +137,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Expense Breakdown (Right 3 cols) */}
-        <Card className="col-span-3">
+        <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle>Expense Breakdown</CardTitle>
           </CardHeader>
@@ -188,7 +165,7 @@ export default function DashboardPage() {
                     </Pie>
                     <Tooltip
                       formatter={(value) =>
-                        `₹${Number(value || 0).toLocaleString()}`
+                        `₹${Number(value || 0).toLocaleString("en-IN")}`
                       }
                     />
                     <Legend />
@@ -200,6 +177,20 @@ export default function DashboardPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-muted-foreground">
+          Loading dashboard...
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   );
 }
 
@@ -221,8 +212,8 @@ function StatsCard({
         {icon}
       </CardHeader>
       <CardContent>
-        <div className={`text-2xl font-bold ${textColor}`}>
-          ₹{value.toLocaleString()}
+        <div className={`text-2xl font-bold ${textColor ?? ""}`}>
+          ₹{value.toLocaleString("en-IN")}
         </div>
       </CardContent>
     </Card>

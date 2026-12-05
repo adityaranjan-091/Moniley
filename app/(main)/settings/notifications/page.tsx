@@ -1,59 +1,95 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { NotificationSettings } from "@/lib/types";
+
+const DEFAULT_NOTIFICATIONS: NotificationSettings = {
+  emailNotifications: true,
+  pushNotifications: false,
+  inAppNotifications: true,
+  budgetAlerts: true,
+  largeTransactionAlerts: true,
+  lowBalanceAlerts: false,
+  goalMilestones: true,
+};
 
 export default function NotificationsSettingsPage() {
-  const { user } = useAuth();
-  const [loading, setLoading] = useState(false);
-  const [settings, setSettings] = useState({
-    emailNotifications: true,
-    pushNotifications: false,
-    inAppNotifications: true,
-    budgetAlerts: true,
-    largeTransactionAlerts: true,
-    lowBalanceAlerts: false,
-    goalMilestones: true,
-  });
+  const { user, loading: authLoading } = useAuth();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [settings, setSettings] = useState<NotificationSettings>(
+    DEFAULT_NOTIFICATIONS,
+  );
 
-  // Mock fetch, in reality would fetch from API
-  useEffect(() => {
-    // if (session) fetchSettings();
+  const fetchSettings = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const res = await apiFetch("/api/settings");
+      const json = await res.json();
+      if (json.success && json.settings?.notifications) {
+        setSettings({
+          ...DEFAULT_NOTIFICATIONS,
+          ...json.settings.notifications,
+        });
+      }
+    } catch (error) {
+      console.error("Failed to load notification settings", error);
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
 
-  const handleToggle = (key: string) => {
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchSettings(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchSettings, user]);
+
+  const handleToggle = (key: keyof NotificationSettings) => {
     setSettings((prev) => ({
       ...prev,
-      [key]: !prev[key as keyof typeof prev],
+      [key]: !prev[key],
     }));
   };
 
   const handleSave = async () => {
-    setLoading(true);
+    setSaving(true);
+    setStatusMessage(null);
     try {
-      await fetch("/api/settings", {
+      const res = await apiFetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user?.email,
-          notifications: settings,
-        }),
+        body: JSON.stringify({ notifications: settings }),
       });
-      // Show success (using built-in alert for now if toast not found, but we should check)
-      alert("Settings saved!");
+      if (res.ok) {
+        setStatusMessage("Preferences saved!");
+      } else {
+        setStatusMessage("Failed to save preferences.");
+      }
     } catch (error) {
       console.error("Failed to save settings", error);
-      alert("Failed to save settings.");
+      setStatusMessage("Failed to save preferences.");
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
+
+  if (authLoading || loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -112,7 +148,9 @@ export default function NotificationsSettingsPage() {
         <div className="grid gap-4">
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div className="space-y-0.5">
-              <Label className="text-base" htmlFor="budget">Budget Alerts</Label>
+              <Label className="text-base" htmlFor="budget">
+                Budget Alerts
+              </Label>
               <p className="text-sm text-muted-foreground">
                 Notify when exceeding 80% of budget.
               </p>
@@ -125,7 +163,9 @@ export default function NotificationsSettingsPage() {
           </div>
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div className="space-y-0.5">
-              <Label className="text-base" htmlFor="large">Large Transaction Alerts</Label>
+              <Label className="text-base" htmlFor="large">
+                Large Transaction Alerts
+              </Label>
               <p className="text-sm text-muted-foreground">
                 Notify for transactions over ₹10,000.
               </p>
@@ -138,7 +178,9 @@ export default function NotificationsSettingsPage() {
           </div>
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div className="space-y-0.5">
-              <Label className="text-base" htmlFor="low">Low Balance Alerts</Label>
+              <Label className="text-base" htmlFor="low">
+                Low Balance Alerts
+              </Label>
               <p className="text-sm text-muted-foreground">
                 Notify when balance drops below ₹1,000.
               </p>
@@ -151,7 +193,9 @@ export default function NotificationsSettingsPage() {
           </div>
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div className="space-y-0.5">
-              <Label className="text-base" htmlFor="goals">Goal Milestones</Label>
+              <Label className="text-base" htmlFor="goals">
+                Goal Milestones
+              </Label>
               <p className="text-sm text-muted-foreground">
                 Celebrate when you reach a savings goal.
               </p>
@@ -165,10 +209,15 @@ export default function NotificationsSettingsPage() {
         </div>
       </div>
 
-      <Button onClick={handleSave} disabled={loading}>
-        {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        Save Preferences
-      </Button>
+      <div className="flex items-center gap-3">
+        <Button onClick={handleSave} disabled={saving}>
+          {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          Save Preferences
+        </Button>
+        {statusMessage && (
+          <span className="text-sm text-muted-foreground">{statusMessage}</span>
+        )}
+      </div>
     </div>
   );
 }

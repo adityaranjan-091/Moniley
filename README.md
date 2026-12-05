@@ -127,6 +127,7 @@ Moniley/
 │   ├── (auth)/                    # Auth route group
 │   │   ├── login/                 # Login page
 │   │   ├── signup/                # Signup page
+│   │   ├── forgot-password/       # Password reset page
 │   │   └── layout.tsx             # Split-screen auth layout
 │   ├── (main)/                    # Protected route group
 │   │   ├── dashboard/             # Financial dashboard
@@ -137,47 +138,52 @@ Moniley/
 │   │   ├── goals/                 # Savings goals
 │   │   ├── reports/               # Reports & analytics
 │   │   ├── chat/                  # AI Financial Advisor
+│   │   ├── import/                # Statement import
 │   │   ├── profile/               # User profile
-│   │   ├── settings/              # Settings (General, Security, etc.)
+│   │   ├── settings/              # Settings (General, Notifications, Security, Data)
 │   │   └── layout.tsx             # Sidebar + Navbar layout
-│   ├── api/
-│   │   ├── auth/                  # Auth API routes
-│   │   ├── dashboard/             # Dashboard data aggregation
-│   │   ├── transactions/          # CRUD for income/expenses
-│   │   ├── categories/            # CRUD for categories
-│   │   ├── budgets/               # CRUD for budgets
-│   │   ├── reports/               # Report generation
-│   │   ├── income/                # Income-specific endpoints
-│   │   ├── profile/               # User profile API
-│   │   ├── settings/              # Settings API
-│   │   ├── chat/                  # AI chat (streaming + RAG)
-│   │   │   ├── route.js           # Gemini streaming endpoint
-│   │   │   └── history/           # Conversation history CRUD
+│   ├── api/                       # Authenticated TypeScript API route handlers
+│   │   ├── budgets/               # CRUD + monthly spend aggregation
+│   │   ├── categories/            # CRUD + category stats
+│   │   ├── chat/                  # AI chat (streaming + RAG) & history
+│   │   ├── dashboard/             # Dashboard aggregation
+│   │   ├── goals/                 # Savings goals CRUD
+│   │   ├── import/                # Statement parsing & batch confirm
+│   │   ├── profile/               # User profile sync & updates
+│   │   ├── reports/               # Monthly/yearly report aggregation
+│   │   ├── settings/              # Preferences & account data management
 │   │   ├── smart-categorize/      # AI transaction categorization
-│   │   └── register/              # User registration
+│   │   └── transactions/          # CRUD for income/expenses
 │   ├── globals.css                # Design tokens & theme
 │   ├── layout.tsx                 # Root layout (Poppins font)
 │   └── page.tsx                   # Landing page
 ├── components/
 │   ├── AppSidebar.tsx             # Main navigation sidebar
 │   ├── Navbar.tsx                 # Top navbar with search & profile
-│   ├── ThemeToggle.tsx            # Dark/Light mode switch
-│   ├── auth/                      # Auth components (AuthGate, etc.)
-│   ├── Budgets/                   # Budget-related components
-│   ├── Categories/                # Category-related components
-│   ├── Goals/                     # Goal cards & modals
+│   ├── auth/                      # AuthGate
+│   ├── budgets/                   # Budget modals
+│   ├── categories/                # Category modals
+│   ├── chat/                      # Chat markdown & avatar components
+│   ├── goals/                     # Goal cards & modals
+│   ├── import/                    # Import preview table
+│   ├── landing/                   # Landing page cards & data
+│   ├── reports/                   # Report summary & chart cards
+│   ├── transactions/              # Shared TransactionManager (income/expense)
 │   └── ui/                        # shadcn/ui primitives
-├── Context/
+├── context/
 │   ├── FirebaseAuthProvider.tsx   # Firebase auth context & hooks
-│   └── Providers.jsx              # Theme + Auth provider wrapper
+│   └── Providers.tsx              # Theme + Auth provider wrapper
 ├── hooks/
 │   ├── use-auth.ts                # useAuth() hook
 │   └── use-mobile.ts              # Responsive breakpoint hook
 ├── lib/
-│   ├── firebase.ts                # Firebase app initialization
-│   ├── mongodb.js                 # MongoDB client singleton
+│   ├── client/                    # api-client, csv-export, pdf-export
+│   ├── server/                    # auth (Firebase Admin), mongodb, gemini, categories, validation
+│   ├── firebase.ts                # Firebase client initialization
 │   ├── types.ts                   # Shared TypeScript types
 │   └── utils.ts                   # Utility functions (cn, etc.)
+├── scripts/
+│   └── setup-db.mjs               # MongoDB collections & indexes setup
 └── public/                        # Static assets
 ```
 
