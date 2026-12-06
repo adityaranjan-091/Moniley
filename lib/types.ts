@@ -1,5 +1,3 @@
-import type { ObjectId } from "mongodb";
-
 export type TransactionType = "income" | "expense";
 
 export interface NotificationSettings {
@@ -21,87 +19,63 @@ export interface UserSettings {
   general?: GeneralSettings;
 }
 
-export interface User {
-  _id?: ObjectId | string;
-  firebaseUid?: string;
-  email: string;
-  name?: string;
-  image?: string;
-  settings?: UserSettings;
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
-}
-
 export interface Category {
-  _id?: ObjectId | string;
-  userId: string;
+  id: string;
   name: string;
   type: TransactionType;
-  color?: string;
-  icon?: string;
+  color: string;
+  icon: string;
   isDefault?: boolean;
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
+  createdAt?: string;
 }
 
 export interface Transaction {
-  _id?: ObjectId | string;
-  userId: string;
+  id: string;
   type: TransactionType;
   amount: number;
-  categoryId?: ObjectId | string;
-  category?: string;
-  description?: string;
-  notes?: string;
-  date: Date | string;
-  source?: string;
-  batchId?: string;
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
-}
-
-export interface Budget {
-  _id?: ObjectId | string;
-  userId: string;
-  categoryId?: ObjectId | string | null;
-  category?: string;
-  amount: number;
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
-}
-
-export interface BudgetWithStats extends Budget {
-  _id: string;
+  categoryId?: string | null;
   category: string;
+  description: string;
+  notes?: string;
+  date: string;
+  source?: string;
+  batchId?: string | null;
+  createdAt?: string;
+}
+
+export interface BudgetWithStats {
+  id: string;
+  categoryId: string;
+  category: string;
+  categoryColor?: string;
+  categoryIcon?: string;
+  amount: number;
   spent: number;
   percentage: number;
 }
 
 export interface Goal {
-  _id?: ObjectId | string;
-  userId: string;
+  id: string;
   name: string;
   targetAmount: number;
   currentAmount: number;
-  category?: string;
-  deadline?: string;
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
+  category: string;
+  deadline?: string | null;
+  createdAt?: string;
 }
 
 export interface ChatMessage {
+  id?: string;
   role: "user" | "assistant";
   content: string;
-  timestamp?: Date | string;
+  createdAt?: string;
 }
 
 export interface ChatConversation {
-  _id?: ObjectId | string;
-  userId: string;
+  id: string;
   title: string;
-  messages: ChatMessage[];
-  createdAt?: Date | string;
-  updatedAt?: Date | string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DashboardData {
@@ -111,7 +85,7 @@ export interface DashboardData {
   netSavings: number;
   expenseBreakdown: Array<{ name: string; value: number; color: string }>;
   recentTransactions: Array<{
-    _id: string;
+    id: string;
     description: string;
     amount: number;
     type: TransactionType;
@@ -127,7 +101,7 @@ export interface ReportData {
   categoryBreakdown: Array<{ name: string; value: number; color: string }>;
   incomeBreakdown: Array<{ name: string; value: number; color: string }>;
   topTransactions: Array<{
-    _id: string;
+    id: string;
     description: string;
     category: string;
     amount: number;

@@ -1,12 +1,14 @@
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Wallet,
   TrendingUp,
   TrendingDown,
   PiggyBank,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -21,25 +23,38 @@ import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
 import type { DashboardData } from "@/lib/types";
 
+interface BudgetAlert {
+  id: string;
+  category: string;
+  percentage: number;
+  spent: number;
+  amount: number;
+}
+
 function DashboardContent() {
   const { user, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
-  const search = searchParams.get("search") || "";
+  const search = (searchParams.get("search") || "").trim();
 
   const [data, setData] = useState<DashboardData | null>(null);
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlert[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
       const res = await apiFetch(
-        `/api/dashboard?search=${encodeURIComponent(search)}`,
+        `/api/dashboard${params.toString() ? `?${params.toString()}` : ""}`,
       );
-      const json = await res.json();
-      if (json.success) {
-        setData(json.data);
-      }
+      if (!res.ok) throw new Error("Failed to load dashboard");
+      const json = (await res.json()) as {
+        data: DashboardData & { budgetAlerts?: BudgetAlert[] };
+      };
+      setData(json.data);
+      setBudgetAlerts(json.data.budgetAlerts || []);
     } catch (e) {
       console.error("Failed to load dashboard", e);
     } finally {
@@ -71,7 +86,42 @@ function DashboardContent() {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-3xl font-bold">Welcome to Moniley</h1>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-3xl font-bold">Welcome to Moniley</h1>
+        {search && (
+          <p className="text-sm text-muted-foreground">
+            Filtering recent transactions by &ldquo;{search}&rdquo;
+          </p>
+        )}
+      </div>
+
+      {budgetAlerts.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-foreground">
+                Budget Threshold Alert
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {budgetAlerts
+                  .slice(0, 3)
+                  .map(
+                    (a) =>
+                      `${a.category} (${a.percentage.toFixed(0)}%: ₹${a.spent.toLocaleString("en-IN")}/₹${a.amount.toLocaleString("en-IN")})`,
+                  )
+                  .join(" · ")}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/budgets"
+            className="text-xs font-semibold text-primary hover:underline shrink-0"
+          >
+            Review Budgets →
+          </Link>
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatsCard
@@ -113,7 +163,7 @@ function DashboardContent() {
               ) : (
                 data.recentTransactions.map((t) => (
                   <div
-                    key={t._id}
+                    key={t.id}
                     className="flex items-center justify-between border-b pb-2 last:border-0 last:pb-0"
                   >
                     <div className="space-y-1">
@@ -121,7 +171,7 @@ function DashboardContent() {
                         {t.description || t.category}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {new Date(t.date).toLocaleDateString()}
+                        {t.category} • {new Date(t.date).toLocaleDateString()}
                       </p>
                     </div>
                     <div

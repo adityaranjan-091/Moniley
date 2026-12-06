@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
-import { parseObjectId } from "@/lib/server/validation";
+import { query } from "@/lib/server/db";
+import { ensureUserRow } from "@/lib/server/users";
+import { fromPaise, isValidUuid } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
   const authResult = await requireAuth(req);
@@ -10,8 +11,8 @@ export async function POST(req: Request) {
 
   try {
     const { name, type, color, icon } = await req.json();
-
     const trimmedName = typeof name === "string" ? name.trim() : "";
+
     if (!trimmedName || (type !== "income" && type !== "expense")) {
       return NextResponse.json(
         { success: false, message: "Missing or invalid category name/type" },
@@ -19,35 +20,56 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = await getDb();
-    const existing = await db.collection("categories").findOne({
-      userId: user.userId,
-      name: trimmedName,
-      type,
-    });
+    await ensureUserRow(user);
 
-    if (existing) {
+    const existing = await query(
+      `SELECT id FROM categories WHERE user_uid = $1 AND name = $2 AND type = $3::transaction_type`,
+      [user.uid, trimmedName, type],
+    );
+    if ((existing.rowCount ?? 0) > 0) {
       return NextResponse.json(
         { success: false, message: "Category already exists" },
         { status: 409 },
       );
     }
 
-    const now = new Date();
-    const category = {
-      userId: user.userId,
-      name: trimmedName,
-      type,
-      color: typeof color === "string" && color ? color : "#10b981",
-      icon: typeof icon === "string" && icon ? icon : "🪙",
-      createdAt: now,
-      updatedAt: now,
-    };
+    const res = await query<{
+      id: string;
+      name: string;
+      type: "income" | "expense";
+      color: string;
+      icon: string;
+      is_default: boolean;
+      created_at: string;
+    }>(
+      `
+        INSERT INTO categories (user_uid, name, type, color, icon)
+        VALUES ($1, $2, $3::transaction_type, $4, $5)
+        RETURNING id, name, type::text AS type, color, icon, is_default, created_at
+      `,
+      [
+        user.uid,
+        trimmedName,
+        type,
+        typeof color === "string" && color ? color : "#10b981",
+        typeof icon === "string" && icon ? icon : "🪙",
+      ],
+    );
 
-    const result = await db.collection("categories").insertOne(category);
-
+    const row = res.rows[0];
     return NextResponse.json(
-      { success: true, category: { ...category, _id: result.insertedId } },
+      {
+        success: true,
+        category: {
+          id: row.id,
+          name: row.name,
+          type: row.type,
+          color: row.color,
+          icon: row.icon,
+          isDefault: row.is_default,
+          createdAt: row.created_at,
+        },
+      },
       { status: 201 },
     );
   } catch (error) {
@@ -69,57 +91,96 @@ export async function GET(req: Request) {
     const type = url.searchParams.get("type");
     const includeStats = url.searchParams.get("includeStats") === "true";
 
-    const query: Record<string, unknown> = { userId: user.userId };
-    if (type === "income" || type === "expense") {
-      query.type = type;
-    }
+    if (includeStats && (type === "income" || type === "expense")) {
+      const res = await query<{
+        id: string;
+        name: string;
+        type: "income" | "expense";
+        color: string;
+        icon: string;
+        spent_paise: string;
+      }>(
+        `
+          SELECT
+            c.id,
+            c.name,
+            c.type::text AS type,
+            c.color,
+            c.icon,
+            COALESCE(SUM(t.amount_paise), 0) AS spent_paise
+          FROM categories c
+          LEFT JOIN transactions t
+            ON t.user_uid = c.user_uid
+            AND t.type = c.type
+            AND (t.category_id = c.id OR (t.category_id IS NULL AND t.category_name = c.name))
+          WHERE c.user_uid = $1 AND c.type = $2::transaction_type
+          GROUP BY c.id, c.name, c.type, c.color, c.icon
+          ORDER BY c.name ASC
+        `,
+        [user.uid, type],
+      );
 
-    const db = await getDb();
-    const categories = await db
-      .collection("categories")
-      .find(query)
-      .sort({ name: 1 })
-      .toArray();
+      const totalSpent = res.rows.reduce(
+        (sum, r) => sum + fromPaise(r.spent_paise),
+        0,
+      );
+      const categories = res.rows.map((r) => {
+        const spent = fromPaise(r.spent_paise);
+        return {
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          color: r.color,
+          icon: r.icon,
+          spent,
+          percentage: totalSpent > 0 ? (spent / totalSpent) * 100 : 0,
+        };
+      });
 
-    if (!includeStats) {
       return NextResponse.json(
-        { success: true, categories },
+        { success: true, categories, totalSpent },
         { status: 200 },
       );
     }
 
-    const matchStage: Record<string, unknown> = { userId: user.userId };
+    const conditions = ["user_uid = $1"];
+    const params: unknown[] = [user.uid];
     if (type === "income" || type === "expense") {
-      matchStage.type = type;
+      params.push(type);
+      conditions.push(`type = $${params.length}::transaction_type`);
     }
 
-    const stats = await db
-      .collection("transactions")
-      .aggregate<{ _id: string; total: number }>([
-        { $match: matchStage },
-        { $group: { _id: "$category", total: { $sum: "$amount" } } },
-      ])
-      .toArray();
-
-    const spentByName = new Map<string, number>();
-    let totalSpent = 0;
-    for (const row of stats) {
-      const amt = Number(row.total) || 0;
-      spentByName.set(row._id || "Uncategorized", amt);
-      totalSpent += amt;
-    }
-
-    const categoriesWithStats = categories.map((cat) => {
-      const spent = spentByName.get(cat.name) || 0;
-      return {
-        ...cat,
-        spent,
-        percentage: totalSpent > 0 ? (spent / totalSpent) * 100 : 0,
-      };
-    });
+    const res = await query<{
+      id: string;
+      name: string;
+      type: "income" | "expense";
+      color: string;
+      icon: string;
+      is_default: boolean;
+      created_at: string;
+    }>(
+      `
+        SELECT id, name, type::text AS type, color, icon, is_default, created_at
+        FROM categories
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY name ASC
+      `,
+      params,
+    );
 
     return NextResponse.json(
-      { success: true, categories: categoriesWithStats, totalSpent },
+      {
+        success: true,
+        categories: res.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          color: r.color,
+          icon: r.icon,
+          isDefault: r.is_default,
+          createdAt: r.created_at,
+        })),
+      },
       { status: 200 },
     );
   } catch (error) {
@@ -138,21 +199,21 @@ export async function DELETE(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const objectId = parseObjectId(url.searchParams.get("id"));
+    const id = url.searchParams.get("id");
 
-    if (!objectId) {
+    if (!isValidUuid(id)) {
       return NextResponse.json(
         { success: false, message: "Invalid or missing category ID" },
         { status: 400 },
       );
     }
 
-    const db = await getDb();
-    const result = await db
-      .collection("categories")
-      .deleteOne({ _id: objectId, userId: user.userId });
+    const res = await query(
+      `DELETE FROM categories WHERE id = $1 AND user_uid = $2`,
+      [id, user.uid],
+    );
 
-    if (result.deletedCount === 1) {
+    if (res.rowCount === 1) {
       return NextResponse.json(
         { success: true, message: "Deleted" },
         { status: 200 },

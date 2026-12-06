@@ -1,15 +1,14 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { NextResponse } from "next/server";
 
 export interface AuthenticatedUser {
   uid: string;
   email: string;
-  userId: string;
   name?: string;
 }
 
-function getFirebaseAdminApp(): App {
+export function getFirebaseAdminApp(): App {
   if (getApps().length > 0) {
     return getApps()[0];
   }
@@ -33,11 +32,17 @@ function getFirebaseAdminApp(): App {
   return initializeApp({ projectId });
 }
 
-export async function requireAuth(
-  req: Request,
-): Promise<
-  | { user: AuthenticatedUser; response?: never }
-  | { user?: never; response: NextResponse }
+export async function requireAuth(req: Request): Promise<
+  | {
+      user: AuthenticatedUser;
+      authClaims: DecodedIdToken;
+      response?: never;
+    }
+  | {
+      user?: never;
+      authClaims?: never;
+      response: NextResponse;
+    }
 > {
   const authHeader = req.headers.get("authorization");
   if (!authHeader?.startsWith("Bearer ")) {
@@ -62,27 +67,14 @@ export async function requireAuth(
   try {
     const adminAuth = getAuth(getFirebaseAdminApp());
     const decoded = await adminAuth.verifyIdToken(token);
-    const email = decoded.email;
-
-    if (!email) {
-      return {
-        response: NextResponse.json(
-          {
-            success: false,
-            message: "Unauthorized: account email claim is required",
-          },
-          { status: 401 },
-        ),
-      };
-    }
 
     return {
       user: {
         uid: decoded.uid,
-        email,
-        userId: email,
+        email: decoded.email || "",
         name: typeof decoded.name === "string" ? decoded.name : undefined,
       },
+      authClaims: decoded,
     };
   } catch (error) {
     console.error("Firebase ID token verification failed:", error);

@@ -1,35 +1,55 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
-import { Trash2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Trash2, CheckCircle2, AlertCircle, PlusCircle } from "lucide-react";
 
 export type GoalCardItem = {
-  _id: string;
+  id: string;
   name: string;
   targetAmount: number;
+  currentAmount: number;
   category?: string;
-  deadline?: string;
+  deadline?: string | null;
 };
 
 type GoalCardProps = {
   goal: GoalCardItem;
-  currentSavings: number;
-  onDelete: (id: string) => void;
+  onContribute: (id: string, amountRupees: number) => Promise<void>;
+  onDelete: (goal: GoalCardItem) => void;
 };
 
 export default function GoalCard({
   goal,
-  currentSavings,
+  onContribute,
   onDelete,
 }: GoalCardProps) {
-  const isAffordable = currentSavings >= goal.targetAmount;
+  const [adding, setAdding] = useState(false);
+  const [contribution, setContribution] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const isCompleted = goal.currentAmount >= goal.targetAmount;
   const progress =
     goal.targetAmount > 0
-      ? Math.max(0, Math.min((currentSavings / goal.targetAmount) * 100, 100))
+      ? Math.max(0, Math.min((goal.currentAmount / goal.targetAmount) * 100, 100))
       : 0;
-  const remaining = Math.max(goal.targetAmount - currentSavings, 0);
+  const remaining = Math.max(goal.targetAmount - goal.currentAmount, 0);
+
+  const handleAddContribution = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Number(contribution);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    setSaving(true);
+    try {
+      await onContribute(goal.id, amount);
+      setContribution("");
+      setAdding(false);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="relative overflow-hidden rounded-xl border bg-card p-6 shadow-sm transition-all hover:shadow-md">
@@ -49,7 +69,7 @@ export default function GoalCard({
           variant="ghost"
           size="icon"
           className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-          onClick={() => onDelete(goal._id)}
+          onClick={() => onDelete(goal)}
         >
           <Trash2 className="h-4 w-4" />
         </Button>
@@ -64,34 +84,75 @@ export default function GoalCard({
             </p>
           </div>
           <div className="text-right">
-            <p className="text-xs text-muted-foreground">You have</p>
+            <p className="text-xs text-muted-foreground">Allocated</p>
             <p
-              className={`font-semibold ${isAffordable ? "text-green-600" : "text-orange-600"}`}
+              className={`font-semibold ${isCompleted ? "text-green-600" : "text-orange-600"}`}
             >
-              ₹{currentSavings.toLocaleString("en-IN")}
+              ₹{goal.currentAmount.toLocaleString("en-IN")}
             </p>
           </div>
         </div>
 
         <Progress value={progress} className="h-2" />
 
-        <div className="mt-4 flex items-center gap-2 rounded-lg bg-muted/50 p-3">
-          {isAffordable ? (
-            <>
-              <CheckCircle2 className="h-5 w-5 text-green-600" />
-              <p className="text-sm font-medium text-green-700">
-                You can afford this now!
-              </p>
-            </>
-          ) : (
-            <>
-              <AlertCircle className="h-5 w-5 text-orange-500" />
-              <p className="text-sm font-medium text-orange-700">
-                Save ₹{remaining.toLocaleString("en-IN")} more
-              </p>
-            </>
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-lg bg-muted/50 p-3">
+          <div className="flex items-center gap-2">
+            {isCompleted ? (
+              <>
+                <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
+                <p className="text-sm font-medium text-green-700 dark:text-green-400">
+                  Goal reached!
+                </p>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="h-5 w-5 text-orange-500 shrink-0" />
+                <p className="text-sm font-medium text-orange-700 dark:text-orange-400">
+                  ₹{remaining.toLocaleString("en-IN")} left
+                </p>
+              </>
+            )}
+          </div>
+          {!adding && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 text-xs text-primary"
+              onClick={() => setAdding(true)}
+            >
+              <PlusCircle className="h-3.5 w-3.5" />
+              Add Funds
+            </Button>
           )}
         </div>
+
+        {adding && (
+          <form onSubmit={handleAddContribution} className="flex gap-2 pt-2">
+            <Input
+              type="number"
+              min="1"
+              step="0.01"
+              placeholder="Amount (₹)"
+              value={contribution}
+              onChange={(e) => setContribution(e.target.value)}
+              className="h-8 text-xs"
+              required
+            />
+            <Button type="submit" size="sm" className="h-8 text-xs" disabled={saving}>
+              {saving ? "..." : "Save"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => setAdding(false)}
+            >
+              Cancel
+            </Button>
+          </form>
+        )}
       </div>
     </div>
   );

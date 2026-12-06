@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 
 export default function SecuritySettingsPage() {
@@ -15,11 +16,8 @@ export default function SecuritySettingsPage() {
     changePassword,
     sendPasswordReset,
   } = useAuth();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{
-    text: string;
-    isError?: boolean;
-  } | null>(null);
   const [passwords, setPasswords] = useState({
     current: "",
     new: "",
@@ -33,34 +31,31 @@ export default function SecuritySettingsPage() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStatusMessage(null);
 
     if (passwords.new.length < 8) {
-      setStatusMessage({
-        text: "New password must be at least 8 characters.",
-        isError: true,
+      toast({
+        title: "New password must be at least 8 characters",
+        variant: "error",
       });
       return;
     }
 
     if (passwords.new !== passwords.confirm) {
-      setStatusMessage({
-        text: "New passwords do not match.",
-        isError: true,
-      });
+      toast({ title: "New passwords do not match", variant: "error" });
       return;
     }
 
     setLoading(true);
     try {
       await changePassword(passwords.current, passwords.new);
-      setStatusMessage({ text: "Password changed successfully." });
+      toast({ title: "Password changed successfully", variant: "success" });
       setPasswords({ current: "", new: "", confirm: "" });
     } catch (error) {
       console.error(error);
-      setStatusMessage({
-        text: error instanceof Error ? error.message : "An error occurred.",
-        isError: true,
+      toast({
+        title: "Password update failed",
+        description: error instanceof Error ? error.message : "An error occurred.",
+        variant: "error",
       });
     } finally {
       setLoading(false);
@@ -68,19 +63,17 @@ export default function SecuritySettingsPage() {
   };
 
   const handleSendReset = async () => {
-    setStatusMessage(null);
     try {
       if (!user?.email) return;
       await sendPasswordReset(user.email);
-      setStatusMessage({ text: "Password reset email sent." });
+      toast({ title: "Password reset email sent", variant: "success" });
     } catch (error) {
       console.error(error);
-      setStatusMessage({
-        text:
-          error instanceof Error
-            ? error.message
-            : "Failed to send reset email.",
-        isError: true,
+      toast({
+        title: "Failed to send reset email",
+        description:
+          error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
       });
     }
   };
@@ -95,7 +88,9 @@ export default function SecuritySettingsPage() {
 
   const providers =
     user?.providerData
-      ?.map((p) => (p.providerId === "google.com" ? "Google" : "Email & Password"))
+      ?.map((p) =>
+        p.providerId === "google.com" ? "Google" : "Email & Password",
+      )
       .join(", ") || "Firebase Auth";
 
   return (
@@ -107,18 +102,6 @@ export default function SecuritySettingsPage() {
         </p>
       </div>
       <Separator />
-
-      {statusMessage && (
-        <div
-          className={`rounded-lg border px-4 py-2.5 text-sm ${
-            statusMessage.isError
-              ? "border-destructive/30 bg-destructive/10 text-destructive"
-              : "border-primary/20 bg-primary/5 text-foreground"
-          }`}
-        >
-          {statusMessage.text}
-        </div>
-      )}
 
       <div className="space-y-4">
         <h4 className="text-sm font-medium">Change Password</h4>

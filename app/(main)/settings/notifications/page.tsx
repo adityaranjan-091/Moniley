@@ -6,9 +6,10 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
-import type { NotificationSettings } from "@/lib/types";
+import type { NotificationSettings, UserSettings } from "@/lib/types";
 
 const DEFAULT_NOTIFICATIONS: NotificationSettings = {
   emailNotifications: true,
@@ -22,9 +23,10 @@ const DEFAULT_NOTIFICATIONS: NotificationSettings = {
 
 export default function NotificationsSettingsPage() {
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [allSettings, setAllSettings] = useState<UserSettings>({});
   const [settings, setSettings] = useState<NotificationSettings>(
     DEFAULT_NOTIFICATIONS,
   );
@@ -34,11 +36,14 @@ export default function NotificationsSettingsPage() {
     setLoading(true);
     try {
       const res = await apiFetch("/api/settings");
-      const json = await res.json();
-      if (json.success && json.settings?.notifications) {
+      if (!res.ok) throw new Error("Failed to load settings");
+      const json = (await res.json()) as { settings?: UserSettings };
+      const existing = json.settings || {};
+      setAllSettings(existing);
+      if (existing.notifications) {
         setSettings({
           ...DEFAULT_NOTIFICATIONS,
-          ...json.settings.notifications,
+          ...existing.notifications,
         });
       }
     } catch (error) {
@@ -63,21 +68,22 @@ export default function NotificationsSettingsPage() {
 
   const handleSave = async () => {
     setSaving(true);
-    setStatusMessage(null);
     try {
+      const updated: UserSettings = {
+        ...allSettings,
+        notifications: settings,
+      };
       const res = await apiFetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ notifications: settings }),
       });
-      if (res.ok) {
-        setStatusMessage("Preferences saved!");
-      } else {
-        setStatusMessage("Failed to save preferences.");
-      }
+      if (!res.ok) throw new Error("Failed to save settings");
+      setAllSettings(updated);
+      toast({ title: "Notification preferences saved", variant: "success" });
     } catch (error) {
       console.error("Failed to save settings", error);
-      setStatusMessage("Failed to save preferences.");
+      toast({ title: "Failed to save preferences", variant: "error" });
     } finally {
       setSaving(false);
     }
@@ -209,15 +215,10 @@ export default function NotificationsSettingsPage() {
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        <Button onClick={handleSave} disabled={saving}>
-          {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Save Preferences
-        </Button>
-        {statusMessage && (
-          <span className="text-sm text-muted-foreground">{statusMessage}</span>
-        )}
-      </div>
+      <Button onClick={handleSave} disabled={saving}>
+        {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        Save Preferences
+      </Button>
     </div>
   );
 }

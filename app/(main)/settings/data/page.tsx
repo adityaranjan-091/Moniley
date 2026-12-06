@@ -16,50 +16,57 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
 import { downloadTransactionsCsv } from "@/lib/client/csv-export";
+import type { Transaction } from "@/lib/types";
 
 export default function DataSettingsPage() {
   const { user, deleteCurrentUser } = useAuth();
+  const { toast } = useToast();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleExportCSV = async () => {
     if (!user) return;
-    setStatusMessage(null);
     try {
-      const res = await apiFetch("/api/transactions");
-      const json = await res.json();
+      const res = await apiFetch("/api/transactions?limit=5000");
+      if (!res.ok) throw new Error("Failed to export data");
+      const json = (await res.json()) as { transactions: Transaction[] };
+      const rows = (json.transactions || []).map((t) => ({
+        date: t.date,
+        createdAt: t.createdAt,
+        description: t.description,
+        category: t.category,
+        type: t.type,
+        amount: t.amount,
+      }));
 
-      if (json.success && Array.isArray(json.transactions)) {
-        downloadTransactionsCsv(json.transactions);
+      if (rows.length > 0) {
+        downloadTransactionsCsv(rows);
+        toast({ title: "Transactions exported", variant: "success" });
       } else {
-        setStatusMessage("No transactions available to export.");
+        toast({ title: "No transactions available to export" });
       }
     } catch (error) {
       console.error(error);
-      setStatusMessage("Failed to export data.");
+      toast({ title: "Failed to export data", variant: "error" });
     }
   };
 
   const handleResetData = async () => {
     setBusy(true);
-    setStatusMessage(null);
     try {
       const res = await apiFetch("/api/settings/data?type=reset", {
         method: "DELETE",
       });
-      if (res.ok) {
-        setStatusMessage("Data reset successfully.");
-        router.refresh();
-      } else {
-        setStatusMessage("Failed to reset data.");
-      }
+      if (!res.ok) throw new Error("Failed to reset data");
+      toast({ title: "All financial data reset", variant: "success" });
+      router.refresh();
     } catch (error) {
       console.error(error);
-      setStatusMessage("Failed to reset data.");
+      toast({ title: "Failed to reset data", variant: "error" });
     } finally {
       setBusy(false);
     }
@@ -68,7 +75,6 @@ export default function DataSettingsPage() {
   const handleDeleteAccount = async () => {
     if (!user) return;
     setBusy(true);
-    setStatusMessage(null);
     try {
       const token = await user.getIdToken();
       await deleteCurrentUser();
@@ -77,12 +83,18 @@ export default function DataSettingsPage() {
         headers: { Authorization: `Bearer ${token}` },
         keepalive: true,
       });
+      toast({ title: "Account deleted", variant: "success" });
       router.push("/login");
     } catch (error) {
       console.error(error);
-      setStatusMessage(
-        error instanceof Error ? error.message : "Failed to delete account.",
-      );
+      toast({
+        title: "Account deletion failed",
+        description:
+          error instanceof Error
+            ? error.message
+            : "Please sign in again before deleting your account.",
+        variant: "error",
+      });
     } finally {
       setBusy(false);
     }
@@ -97,12 +109,6 @@ export default function DataSettingsPage() {
         </p>
       </div>
       <Separator />
-
-      {statusMessage && (
-        <div className="rounded-lg border bg-muted/40 px-4 py-2.5 text-sm text-foreground">
-          {statusMessage}
-        </div>
-      )}
 
       <div className="space-y-4">
         <h4 className="text-sm font-medium">Export Data</h4>

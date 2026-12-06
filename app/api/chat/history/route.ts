@@ -1,7 +1,21 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
-import { parseObjectId } from "@/lib/server/validation";
+import { query } from "@/lib/server/db";
+import { isValidUuid } from "@/lib/server/validation";
+
+interface ConversationRow {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface MessageRow {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+}
 
 export async function GET(req: Request) {
   const authResult = await requireAuth(req);
@@ -11,51 +25,77 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const conversationId = url.searchParams.get("conversationId");
-    const db = await getDb();
 
     if (conversationId) {
-      const objectId = parseObjectId(conversationId);
-      if (!objectId) {
+      if (!isValidUuid(conversationId)) {
         return NextResponse.json(
-          { success: false, message: "Invalid conversationId" },
+          { error: "Invalid conversation id" },
           { status: 400 },
         );
       }
 
-      const conversation = await db.collection("chat_conversations").findOne({
-        _id: objectId,
-        userId: user.userId,
-      });
+      const convRes = await query<ConversationRow>(
+        `SELECT id, title, created_at, updated_at
+         FROM chat_conversations
+         WHERE id = $1 AND user_uid = $2`,
+        [conversationId, user.uid],
+      );
 
-      if (!conversation) {
+      if (convRes.rows.length === 0) {
         return NextResponse.json(
-          { success: false, message: "Conversation not found" },
+          { error: "Conversation not found" },
           { status: 404 },
         );
       }
 
-      return NextResponse.json(
-        { success: true, conversation },
-        { status: 200 },
+      const msgRes = await query<MessageRow>(
+        `SELECT id, role, content, created_at
+         FROM chat_messages
+         WHERE conversation_id = $1 AND user_uid = $2
+         ORDER BY created_at ASC`,
+        [conversationId, user.uid],
       );
+
+      const conv = convRes.rows[0];
+      return NextResponse.json({
+        success: true,
+        conversation: {
+          id: conv.id,
+          title: conv.title,
+          createdAt: conv.created_at,
+          updatedAt: conv.updated_at,
+          messages: msgRes.rows.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            createdAt: m.created_at,
+          })),
+        },
+      });
     }
 
-    const conversations = await db
-      .collection("chat_conversations")
-      .find({ userId: user.userId })
-      .project({ title: 1, createdAt: 1, updatedAt: 1 })
-      .sort({ updatedAt: -1 })
-      .limit(50)
-      .toArray();
-
-    return NextResponse.json(
-      { success: true, conversations },
-      { status: 200 },
+    const listRes = await query<ConversationRow>(
+      `SELECT id, title, created_at, updated_at
+       FROM chat_conversations
+       WHERE user_uid = $1
+       ORDER BY updated_at DESC
+       LIMIT 50`,
+      [user.uid],
     );
-  } catch (error) {
-    console.error("GET /api/chat/history error:", error);
+
+    return NextResponse.json({
+      success: true,
+      conversations: listRes.rows.map((c) => ({
+        id: c.id,
+        title: c.title,
+        createdAt: c.created_at,
+        updatedAt: c.updated_at,
+      })),
+    });
+  } catch (err) {
+    console.error("Failed to fetch chat history:", err);
     return NextResponse.json(
-      { success: false, message: "Server error" },
+      { error: "Failed to fetch chat history" },
       { status: 500 },
     );
   }
@@ -68,35 +108,32 @@ export async function DELETE(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const objectId = parseObjectId(url.searchParams.get("id"));
+    const id = url.searchParams.get("id");
 
-    if (!objectId) {
+    if (!isValidUuid(id)) {
       return NextResponse.json(
-        { success: false, message: "Invalid or missing conversation id" },
+        { error: "Invalid conversation id" },
         { status: 400 },
       );
     }
 
-    const db = await getDb();
-    const result = await db
-      .collection("chat_conversations")
-      .deleteOne({ _id: objectId, userId: user.userId });
+    const result = await query(
+      `DELETE FROM chat_conversations WHERE id = $1 AND user_uid = $2`,
+      [id, user.uid],
+    );
 
-    if (result.deletedCount === 1) {
+    if ((result.rowCount ?? 0) === 0) {
       return NextResponse.json(
-        { success: true, message: "Deleted" },
-        { status: 200 },
+        { error: "Conversation not found" },
+        { status: 404 },
       );
     }
 
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error("Failed to delete chat conversation:", err);
     return NextResponse.json(
-      { success: false, message: "Not found" },
-      { status: 404 },
-    );
-  } catch (error) {
-    console.error("DELETE /api/chat/history error:", error);
-    return NextResponse.json(
-      { success: false, message: "Server error" },
+      { error: "Failed to delete chat conversation" },
       { status: 500 },
     );
   }

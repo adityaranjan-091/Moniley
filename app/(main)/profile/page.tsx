@@ -14,14 +14,15 @@ import {
   CardDescription,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
 
 export default function ProfilePage() {
   const { user, loading: authLoading, updateDisplayName } = useAuth();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [profile, setProfile] = useState<{
     name?: string;
     email: string;
@@ -37,17 +38,36 @@ export default function ProfilePage() {
     setLoading(true);
     try {
       const res = await apiFetch("/api/profile");
-      const json = await res.json();
-      if (json.success) {
-        setProfile(json.data);
-        setName(json.data.name || user.displayName || "");
-      }
+      if (!res.ok) throw new Error("Failed to load profile");
+      const json = (await res.json()) as {
+        data: {
+          name?: string;
+          email: string;
+          image?: string;
+          memberSince: string;
+          transactionCount: number;
+          budgetCount: number;
+        };
+      };
+      const p = json.data;
+      const resolvedName = p.name || user.displayName || "";
+
+      setProfile({
+        name: resolvedName,
+        email: p.email || user.email || "",
+        image: p.image || user.photoURL || "",
+        memberSince: p.memberSince || new Date().toISOString(),
+        transactionCount: p.transactionCount || 0,
+        budgetCount: p.budgetCount || 0,
+      });
+      setName(resolvedName);
     } catch (error) {
       console.error("Failed to fetch profile", error);
+      toast({ title: "Failed to load profile", variant: "error" });
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [toast, user]);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -57,25 +77,24 @@ export default function ProfilePage() {
 
   async function handleUpdateProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
     setSaving(true);
-    setStatusMessage(null);
     try {
-      const res = await apiFetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      if (res.ok) {
-        await updateDisplayName(name.trim());
-        setProfile((prev) => (prev ? { ...prev, name: name.trim() } : prev));
-        setStatusMessage("Profile updated!");
-      } else {
-        setStatusMessage("Failed to update profile.");
-      }
+      const [apiRes] = await Promise.all([
+        apiFetch("/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: trimmed }),
+        }),
+        updateDisplayName(trimmed),
+      ]);
+      if (!apiRes.ok) throw new Error("Failed to update profile");
+      setProfile((prev) => (prev ? { ...prev, name: trimmed } : prev));
+      toast({ title: "Profile updated", variant: "success" });
     } catch (error) {
       console.error(error);
-      setStatusMessage("Failed to update profile.");
+      toast({ title: "Failed to update profile", variant: "error" });
     } finally {
       setSaving(false);
     }
@@ -151,19 +170,12 @@ export default function ProfilePage() {
                     required
                   />
                 </div>
-                <div className="flex items-center gap-3">
-                  <Button type="submit" disabled={saving}>
-                    {saving && (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    )}
-                    Save Changes
-                  </Button>
-                  {statusMessage && (
-                    <span className="text-sm text-muted-foreground">
-                      {statusMessage}
-                    </span>
+                <Button type="submit" disabled={saving}>
+                  {saving && (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   )}
-                </div>
+                  Save Changes
+                </Button>
               </form>
             </CardContent>
           </Card>

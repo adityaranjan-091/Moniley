@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
+import { query } from "@/lib/server/db";
 import { getGeminiClient } from "@/lib/server/gemini";
-import { getDb } from "@/lib/server/mongodb";
 
 export async function POST(req: Request) {
   const authResult = await requireAuth(req);
@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   const { user } = authResult;
 
   try {
-    const { text, type } = await req.json();
+    const { text, type, categories: clientCategories } = await req.json();
     const trimmedText = typeof text === "string" ? text.trim() : "";
 
     if (!trimmedText || (type !== "income" && type !== "expense")) {
@@ -19,13 +19,24 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = await getDb();
-    const categories = await db
-      .collection("categories")
-      .find({ userId: user.userId, type })
-      .toArray();
+    let categoryNames: string[] = Array.isArray(clientCategories)
+      ? clientCategories.filter((c): c is string => typeof c === "string")
+      : [];
 
-    const categoryNames = categories.map((c) => c.name);
+    if (categoryNames.length === 0) {
+      try {
+        const res = await query<{ name: string }>(
+          `SELECT name FROM categories
+           WHERE user_uid = $1 AND type = $2::transaction_type
+           ORDER BY name ASC`,
+          [user.uid, type],
+        );
+        categoryNames = res.rows.map((c) => c.name);
+      } catch (err) {
+        console.warn("Smart-categorize category lookup fallback:", err);
+      }
+    }
+
     const categoriesText =
       categoryNames.length > 0
         ? categoryNames.join(", ")
@@ -79,7 +90,10 @@ Ensure your response is valid JSON and nothing else.`;
   } catch (error) {
     console.error("Gemini categorizer error:", error);
     return NextResponse.json(
-      { success: false, message: "Server error calling Gemini" },
+      {
+        success: false,
+        message: "Internal server error during categorization",
+      },
       { status: 500 },
     );
   }

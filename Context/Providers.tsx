@@ -1,6 +1,7 @@
 "use client";
 
 import { ThemeProvider } from "next-themes";
+import { ToastProvider } from "@/components/ui/toaster";
 import FirebaseAuthProvider from "./FirebaseAuthProvider";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
@@ -12,7 +13,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         enableSystem
         disableTransitionOnChange
       >
-        {children}
+        <ToastProvider>{children}</ToastProvider>
       </ThemeProvider>
     </FirebaseAuthProvider>
   );

@@ -4,13 +4,24 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/toaster";
 import AddCategoryModal from "@/components/categories/AddCategoryModal";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
 import type { TransactionType } from "@/lib/types";
 
 type CategoryWithStats = {
-  _id: string;
+  id: string;
   name: string;
   type: TransactionType;
   color: string;
@@ -21,9 +32,13 @@ type CategoryWithStats = {
 
 export default function CategoriesPage() {
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
   const [categories, setCategories] = useState<CategoryWithStats[]>([]);
   const [activeTab, setActiveTab] = useState<TransactionType>("expense");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CategoryWithStats | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
 
   const fetchData = useCallback(async () => {
@@ -33,16 +48,42 @@ export default function CategoriesPage() {
       const res = await apiFetch(
         `/api/categories?type=${activeTab}&includeStats=true`,
       );
-      const json = await res.json();
-      if (json.success) {
-        setCategories(json.categories || []);
-      }
+      if (!res.ok) throw new Error("Failed to load categories");
+      const json = (await res.json()) as {
+        categories: Array<{
+          id: string;
+          name: string;
+          type: TransactionType;
+          color: string;
+          icon: string;
+          spent?: number;
+        }>;
+      };
+
+      const rows = json.categories || [];
+      const total = rows.reduce((sum, r) => sum + (r.spent || 0), 0);
+
+      setCategories(
+        rows.map((r) => {
+          const spent = r.spent || 0;
+          return {
+            id: r.id,
+            name: r.name,
+            type: activeTab,
+            color: r.color || "#10b981",
+            icon: r.icon || "🪙",
+            spent,
+            percentage: total > 0 ? (spent / total) * 100 : 0,
+          };
+        }),
+      );
     } catch (e) {
       console.error("Failed to load categories", e);
+      toast({ title: "Failed to load categories", variant: "error" });
     } finally {
       setLoading(false);
     }
-  }, [activeTab, user]);
+  }, [activeTab, toast, user]);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -60,31 +101,43 @@ export default function CategoriesPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          name: newCat.name.trim(),
           type: activeTab,
-          ...newCat,
+          color: newCat.color,
+          icon: newCat.icon,
         }),
       });
-      const json = await res.json();
-      if (json.success) {
-        await fetchData();
-      }
+      if (!res.ok) throw new Error("Failed to create category");
+      toast({ title: "Category created", variant: "success" });
+      await fetchData();
     } catch (e) {
       console.error("Failed to add category", e);
+      toast({
+        title: "Could not create category",
+        description: "A category with this name may already exist.",
+        variant: "error",
+      });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this category?")) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
     try {
-      const res = await apiFetch(
-        `/api/categories?id=${encodeURIComponent(id)}`,
-        { method: "DELETE" },
-      );
-      if (res.ok) {
-        setCategories((prev) => prev.filter((c) => c._id !== id));
-      }
+      const res = await apiFetch(`/api/categories?id=${id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to delete category");
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      toast({ title: "Category deleted", variant: "success" });
     } catch (e) {
       console.error(e);
+      toast({
+        title: "Cannot delete category",
+        description: "Delete any budget linked to this category first.",
+        variant: "error",
+      });
     }
   };
 
@@ -130,7 +183,7 @@ export default function CategoriesPage() {
         ) : (
           categories.map((cat) => (
             <div
-              key={cat._id}
+              key={cat.id}
               className="group relative overflow-hidden rounded-xl border bg-card p-5 shadow-sm transition-all hover:shadow-md"
             >
               <div className="flex items-start justify-between">
@@ -158,7 +211,7 @@ export default function CategoriesPage() {
                   variant="ghost"
                   size="icon"
                   className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
-                  onClick={() => handleDelete(cat._id)}
+                  onClick={() => setDeleteTarget(cat)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -188,6 +241,30 @@ export default function CategoriesPage() {
         type={activeTab}
         onAdd={handleAddCategory}
       />
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete category?</AlertDialogTitle>
+            <AlertDialogDescription>
+              &ldquo;{deleteTarget?.name}&rdquo; will be removed. Historical
+              transactions will keep their category label.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

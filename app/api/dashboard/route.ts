@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
-import { escapeRegExp, getUtcMonthBounds } from "@/lib/server/validation";
+import { query } from "@/lib/server/db";
+import { fromPaise, getCurrentMonthDateRange } from "@/lib/server/validation";
 
 const FALLBACK_COLORS = [
   "#8b5cf6",
@@ -13,12 +13,6 @@ const FALLBACK_COLORS = [
   "#6366f1",
 ];
 
-interface DashboardFacetResult {
-  allTimeTotals: Array<{ _id: string; total: number }>;
-  monthlyTotals: Array<{ _id: string; total: number }>;
-  monthlyExpenseBreakdown: Array<{ _id: string; total: number }>;
-}
-
 export async function GET(req: Request) {
   const authResult = await requireAuth(req);
   if (authResult.response) return authResult.response;
@@ -27,115 +21,134 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const search = (url.searchParams.get("search") || "").trim();
+    const { startDate, endDate } = getCurrentMonthDateRange();
 
-    const db = await getDb();
-    const { start: startOfMonth, end: endOfMonth } = getUtcMonthBounds();
+    const searchPattern = search ? `%${search}%` : null;
 
-    const recentMatch: Record<string, unknown> = { userId: user.userId };
-    if (search) {
-      const regex = new RegExp(escapeRegExp(search), "i");
-      recentMatch.$or = [
-        { description: { $regex: regex } },
-        { category: { $regex: regex } },
-      ];
-    }
-
-    const [facetArr, recentTransactions] = await Promise.all([
-      db
-        .collection("transactions")
-        .aggregate<DashboardFacetResult>([
-          { $match: { userId: user.userId } },
-          {
-            $facet: {
-              allTimeTotals: [
-                { $group: { _id: "$type", total: { $sum: "$amount" } } },
-              ],
-              monthlyTotals: [
-                { $match: { date: { $gte: startOfMonth, $lte: endOfMonth } } },
-                { $group: { _id: "$type", total: { $sum: "$amount" } } },
-              ],
-              monthlyExpenseBreakdown: [
-                {
-                  $match: {
-                    type: "expense",
-                    date: { $gte: startOfMonth, $lte: endOfMonth },
-                  },
-                },
-                {
-                  $group: {
-                    _id: { $ifNull: ["$category", "Uncategorized"] },
-                    total: { $sum: "$amount" },
-                  },
-                },
-                { $sort: { total: -1 } },
-              ],
-            },
-          },
-        ])
-        .toArray(),
-      db
-        .collection("transactions")
-        .find(recentMatch)
-        .sort({ date: -1, createdAt: -1 })
-        .limit(5)
-        .toArray(),
+    const [summaryRes, breakdownRes, recentRes, alertsRes] = await Promise.all([
+      query<{
+        all_income_paise: string;
+        all_expense_paise: string;
+        monthly_income_paise: string;
+        monthly_expense_paise: string;
+      }>(
+        `
+          SELECT
+            COALESCE(SUM(CASE WHEN type = 'income' THEN amount_paise ELSE 0 END), 0) AS all_income_paise,
+            COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_paise ELSE 0 END), 0) AS all_expense_paise,
+            COALESCE(SUM(CASE WHEN type = 'income' AND date >= $2::date AND date <= $3::date THEN amount_paise ELSE 0 END), 0) AS monthly_income_paise,
+            COALESCE(SUM(CASE WHEN type = 'expense' AND date >= $2::date AND date <= $3::date THEN amount_paise ELSE 0 END), 0) AS monthly_expense_paise
+          FROM transactions
+          WHERE user_uid = $1
+        `,
+        [user.uid, startDate, endDate],
+      ),
+      query<{ name: string; color: string; total_paise: string }>(
+        `
+          SELECT
+            t.category_name AS name,
+            COALESCE(c.color, '') AS color,
+            COALESCE(SUM(t.amount_paise), 0) AS total_paise
+          FROM transactions t
+          LEFT JOIN categories c ON c.id = t.category_id
+          WHERE t.user_uid = $1
+            AND t.type = 'expense'
+            AND t.date >= $2::date
+            AND t.date <= $3::date
+          GROUP BY t.category_name, c.color
+          ORDER BY total_paise DESC
+        `,
+        [user.uid, startDate, endDate],
+      ),
+      query<{
+        id: string;
+        description: string;
+        category_name: string;
+        amount_paise: string;
+        type: "income" | "expense";
+        date: string;
+      }>(
+        `
+          SELECT
+            id, description, category_name, amount_paise,
+            type::text AS type, date::text AS date
+          FROM transactions
+          WHERE user_uid = $1
+            AND ($2::text IS NULL OR description ILIKE $2 OR category_name ILIKE $2)
+          ORDER BY date DESC, created_at DESC
+          LIMIT 5
+        `,
+        [user.uid, searchPattern],
+      ),
+      query<{
+        id: string;
+        category: string;
+        amount_paise: string;
+        spent_paise: string;
+      }>(
+        `
+          SELECT
+            b.id,
+            c.name AS category,
+            b.amount_paise,
+            COALESCE(SUM(t.amount_paise), 0) AS spent_paise
+          FROM budgets b
+          INNER JOIN categories c ON c.id = b.category_id
+          LEFT JOIN transactions t
+            ON t.user_uid = b.user_uid
+            AND t.type = 'expense'
+            AND t.date >= $2::date
+            AND t.date <= $3::date
+            AND (t.category_id = b.category_id OR (t.category_id IS NULL AND t.category_name = c.name))
+          WHERE b.user_uid = $1
+          GROUP BY b.id, c.name, b.amount_paise
+        `,
+        [user.uid, startDate, endDate],
+      ),
     ]);
 
-    const facet = facetArr[0] || {
-      allTimeTotals: [],
-      monthlyTotals: [],
-      monthlyExpenseBreakdown: [],
-    };
+    const summary = summaryRes.rows[0];
+    const allIncome = fromPaise(summary?.all_income_paise);
+    const allExpense = fromPaise(summary?.all_expense_paise);
+    const monthlyIncome = fromPaise(summary?.monthly_income_paise);
+    const monthlyExpense = fromPaise(summary?.monthly_expense_paise);
 
-    const sumByType = (rows: Array<{ _id: string; total: number }>) => {
-      let income = 0;
-      let expense = 0;
-      for (const row of rows) {
-        if (row._id === "income") income = Number(row.total) || 0;
-        if (row._id === "expense") expense = Number(row.total) || 0;
-      }
-      return { income, expense };
-    };
-
-    const allTime = sumByType(facet.allTimeTotals);
-    const monthly = sumByType(facet.monthlyTotals);
-
-    const uniqueCategories = facet.monthlyExpenseBreakdown.map((r) => r._id);
-    const categoryDocs =
-      uniqueCategories.length > 0
-        ? await db
-            .collection("categories")
-            .find({
-              userId: user.userId,
-              name: { $in: uniqueCategories },
-              type: "expense",
-            })
-            .toArray()
-        : [];
-
-    const colorMap = new Map<string, string>();
-    for (const c of categoryDocs) {
-      if (c.color) colorMap.set(c.name, c.color);
-    }
-
-    const expenseBreakdown = facet.monthlyExpenseBreakdown.map((row, index) => ({
-      name: row._id,
-      value: Number(row.total) || 0,
-      color:
-        colorMap.get(row._id) ||
-        FALLBACK_COLORS[index % FALLBACK_COLORS.length],
+    const expenseBreakdown = breakdownRes.rows.map((r, i) => ({
+      name: r.name || "Uncategorized",
+      value: fromPaise(r.total_paise),
+      color: r.color || FALLBACK_COLORS[i % FALLBACK_COLORS.length],
     }));
+
+    const recentTransactions = recentRes.rows.map((t) => ({
+      id: t.id,
+      description: t.description,
+      category: t.category_name,
+      amount: fromPaise(t.amount_paise),
+      type: t.type,
+      date: String(t.date).slice(0, 10),
+    }));
+
+    const budgetAlerts = alertsRes.rows
+      .map((b) => {
+        const amount = fromPaise(b.amount_paise);
+        const spent = fromPaise(b.spent_paise);
+        const percentage = amount > 0 ? (spent / amount) * 100 : 0;
+        return { id: b.id, category: b.category, percentage, spent, amount };
+      })
+      .filter((b) => b.percentage >= 80)
+      .sort((a, b) => b.percentage - a.percentage);
 
     return NextResponse.json(
       {
         success: true,
         data: {
-          totalBalance: allTime.income - allTime.expense,
-          monthlyIncome: monthly.income,
-          monthlyExpense: monthly.expense,
-          netSavings: monthly.income - monthly.expense,
+          totalBalance: allIncome - allExpense,
+          monthlyIncome,
+          monthlyExpense,
+          netSavings: monthlyIncome - monthlyExpense,
           expenseBreakdown,
           recentTransactions,
+          budgetAlerts,
         },
       },
       { status: 200 },

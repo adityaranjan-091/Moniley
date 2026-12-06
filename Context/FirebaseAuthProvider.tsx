@@ -1,11 +1,6 @@
 "use client";
 
-import React, {
-  createContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import React, { createContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   EmailAuthProvider,
@@ -53,6 +48,28 @@ export const AuthContext = createContext<AuthContextValue | undefined>(
   undefined,
 );
 
+async function syncBackendUser(
+  firebaseUser: User,
+  explicitName?: string,
+): Promise<void> {
+  try {
+    const token = await firebaseUser.getIdToken();
+    await fetch("/api/profile", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        name: explicitName ?? firebaseUser.displayName ?? "",
+        image: firebaseUser.photoURL ?? "",
+      }),
+    });
+  } catch (err) {
+    console.error("Failed to sync user profile:", err);
+  }
+}
+
 export default function FirebaseAuthProvider({
   children,
 }: {
@@ -64,7 +81,10 @@ export default function FirebaseAuthProvider({
   const [, setProfileVersion] = useState(0);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (nextUser) {
+        await syncBackendUser(nextUser);
+      }
       setUser(nextUser);
       setLoading(false);
     });
@@ -72,27 +92,9 @@ export default function FirebaseAuthProvider({
     return unsubscribe;
   }, []);
 
-  const syncUserRecord = async (firebaseUser: User, explicitName?: string) => {
-    try {
-      const token = await firebaseUser.getIdToken();
-      await fetch("/api/profile", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          name: explicitName || firebaseUser.displayName || "",
-          image: firebaseUser.photoURL || "",
-        }),
-      });
-    } catch (err) {
-      console.error("Failed to sync user profile:", err);
-    }
-  };
-
   const signInWithEmail = async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email, password);
+    const credential = await signInWithEmailAndPassword(auth, email, password);
+    await syncBackendUser(credential.user);
   };
 
   const signUpWithEmail = async ({ name, email, password }: SignUpParams) => {
@@ -103,12 +105,12 @@ export default function FirebaseAuthProvider({
     );
     await updateProfile(credential.user, { displayName: name });
     setProfileVersion((v) => v + 1);
-    await syncUserRecord(credential.user, name);
+    await syncBackendUser(credential.user, name);
   };
 
   const signInWithGoogle = async () => {
     const credential = await signInWithPopup(auth, googleProvider);
-    await syncUserRecord(credential.user);
+    await syncBackendUser(credential.user);
   };
 
   const signOut = async ({ redirectTo = "/login" }: SignOutParams = {}) => {

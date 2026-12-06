@@ -13,6 +13,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toaster";
 import ImportPreviewTable from "@/components/import/ImportPreviewTable";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
@@ -37,6 +38,7 @@ function isValidFile(f: File): boolean {
 export default function ImportPage() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
 
   const [stage, setStage] = useState<Stage>("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -61,18 +63,25 @@ export default function ImportPage() {
   } | null>(null);
 
   const [categories, setCategories] = useState<string[]>([]);
+  const [categoriesByType, setCategoriesByType] = useState<{
+    income: string[];
+    expense: string[];
+  }>({ income: [], expense: [] });
 
   const fetchCategories = useCallback(async () => {
     if (!user) return;
     try {
       const res = await apiFetch("/api/categories");
-      const json = await res.json();
-      if (json.success) {
-        const names = (json.categories || []).map(
-          (c: { name: string }) => c.name,
-        );
-        setCategories([...new Set(names)] as string[]);
-      }
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        categories: Array<{ name: string; type: "income" | "expense" }>;
+      };
+      const all = json.categories || [];
+      setCategories([...new Set(all.map((c) => c.name))]);
+      setCategoriesByType({
+        income: all.filter((c) => c.type === "income").map((c) => c.name),
+        expense: all.filter((c) => c.type === "expense").map((c) => c.name),
+      });
     } catch {
       // silent
     }
@@ -133,6 +142,7 @@ export default function ImportPage() {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("categories", JSON.stringify(categoriesByType));
 
       const res = await apiFetch("/api/import/parse", {
         method: "POST",
@@ -201,7 +211,8 @@ export default function ImportPage() {
     .reduce((sum, t) => sum + t.amount, 0);
 
   async function handleConfirm() {
-    if (selectedTransactions.length === 0) return;
+    const validRows = selectedTransactions.filter((t) => Number(t.amount) > 0);
+    if (validRows.length === 0) return;
 
     setConfirming(true);
     setParseError(null);
@@ -210,28 +221,38 @@ export default function ImportPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          transactions: selectedTransactions.map((t) => ({
-            date: t.date,
-            description: t.description,
-            amount: t.amount,
-            type: t.type,
-            category: t.category,
+          transactions: validRows.map((row) => ({
+            date: row.date || new Date().toISOString().slice(0, 10),
+            description: row.description.trim(),
+            amount: row.amount,
+            type: row.type,
+            category: row.category.trim() || "Other",
           })),
         }),
       });
 
-      const json = await res.json();
-      if (json.success) {
-        setImportResult({
-          inserted: json.inserted,
-          batchId: json.batchId,
-        });
-        setStage("done");
-      } else {
-        setParseError(json.message || "Import failed.");
+      const json = (await res.json()) as {
+        success?: boolean;
+        inserted?: number;
+        batchId?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Failed to import transactions");
       }
-    } catch {
-      setParseError("Network error during import.");
+
+      setImportResult({
+        inserted: json.inserted ?? validRows.length,
+        batchId: json.batchId ?? "",
+      });
+      setStage("done");
+      toast({
+        title: `Imported ${json.inserted ?? validRows.length} transactions`,
+        variant: "success",
+      });
+    } catch (err) {
+      console.error("Failed to import transactions", err);
+      setParseError("Failed to save imported transactions. Please try again.");
     } finally {
       setConfirming(false);
     }

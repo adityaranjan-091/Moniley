@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
-import { getUtcPeriodBounds } from "@/lib/server/validation";
+import { query } from "@/lib/server/db";
+import { fromPaise, getReportDateRanges } from "@/lib/server/validation";
 
 const EXPENSE_COLORS = [
   "#f43f5e",
@@ -22,24 +22,6 @@ const INCOME_COLORS = [
   "#06b6d4",
 ];
 
-interface ReportFacetResult {
-  currentTotals: Array<{ _id: string; total: number; count: number }>;
-  previousTotals: Array<{ _id: string; total: number }>;
-  chartBuckets: Array<{
-    _id: { bucket: number; type: string };
-    total: number;
-  }>;
-  expenseCategories: Array<{ _id: string; total: number }>;
-  incomeCategories: Array<{ _id: string; total: number }>;
-  topExpenses: Array<{
-    _id: string;
-    description?: string;
-    category?: string;
-    amount: number;
-    date: Date;
-  }>;
-}
-
 export async function GET(req: Request) {
   const authResult = await requireAuth(req);
   if (authResult.response) return authResult.response;
@@ -47,9 +29,8 @@ export async function GET(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const rawType = url.searchParams.get("type");
     const type: "monthly" | "yearly" =
-      rawType === "yearly" ? "yearly" : "monthly";
+      url.searchParams.get("type") === "yearly" ? "yearly" : "monthly";
     const parsedMonth = Number.parseInt(
       url.searchParams.get("month") || "",
       10,
@@ -67,133 +48,95 @@ export async function GET(req: Request) {
         : now.getUTCMonth();
 
     const { currentStart, currentEnd, previousStart, previousEnd } =
-      getUtcPeriodBounds(type, targetYear, targetMonth);
+      getReportDateRanges(type, targetYear, targetMonth);
+    const isMonthly = type === "monthly";
 
-    const db = await getDb();
-    const bucketExpression =
-      type === "monthly"
-        ? { $dayOfMonth: { date: "$date", timezone: "UTC" } }
-        : { $month: { date: "$date", timezone: "UTC" } };
+    const [totalsRes, bucketsRes, catTotalsRes, topRes] = await Promise.all([
+      query<{
+        current_income_paise: string;
+        current_expense_paise: string;
+        previous_income_paise: string;
+        previous_expense_paise: string;
+        income_count: number;
+        expense_count: number;
+      }>(
+        `
+          SELECT
+            COALESCE(SUM(CASE WHEN type = 'income' AND date >= $2::date AND date <= $3::date THEN amount_paise ELSE 0 END), 0) AS current_income_paise,
+            COALESCE(SUM(CASE WHEN type = 'expense' AND date >= $2::date AND date <= $3::date THEN amount_paise ELSE 0 END), 0) AS current_expense_paise,
+            COALESCE(SUM(CASE WHEN type = 'income' AND date >= $4::date AND date <= $5::date THEN amount_paise ELSE 0 END), 0) AS previous_income_paise,
+            COALESCE(SUM(CASE WHEN type = 'expense' AND date >= $4::date AND date <= $5::date THEN amount_paise ELSE 0 END), 0) AS previous_expense_paise,
+            COUNT(CASE WHEN type = 'income' AND date >= $2::date AND date <= $3::date THEN 1 END)::int AS income_count,
+            COUNT(CASE WHEN type = 'expense' AND date >= $2::date AND date <= $3::date THEN 1 END)::int AS expense_count
+          FROM transactions
+          WHERE user_uid = $1 AND date >= $4::date AND date <= $3::date
+        `,
+        [user.uid, currentStart, currentEnd, previousStart, previousEnd],
+      ),
+      query<{ bucket: number; type: "income" | "expense"; total_paise: string }>(
+        `
+          SELECT
+            CASE
+              WHEN $4::boolean THEN EXTRACT(DAY FROM date)::int
+              ELSE EXTRACT(MONTH FROM date)::int
+            END AS bucket,
+            type::text AS type,
+            COALESCE(SUM(amount_paise), 0) AS total_paise
+          FROM transactions
+          WHERE user_uid = $1 AND date >= $2::date AND date <= $3::date
+          GROUP BY bucket, type
+          ORDER BY bucket ASC
+        `,
+        [user.uid, currentStart, currentEnd, isMonthly],
+      ),
+      query<{
+        name: string;
+        type: "income" | "expense";
+        color: string;
+        total_paise: string;
+      }>(
+        `
+          SELECT
+            t.category_name AS name,
+            t.type::text AS type,
+            COALESCE(c.color, '') AS color,
+            COALESCE(SUM(t.amount_paise), 0) AS total_paise
+          FROM transactions t
+          LEFT JOIN categories c ON c.id = t.category_id
+          WHERE t.user_uid = $1 AND t.date >= $2::date AND t.date <= $3::date
+          GROUP BY t.category_name, t.type, c.color
+          ORDER BY total_paise DESC
+        `,
+        [user.uid, currentStart, currentEnd],
+      ),
+      query<{
+        id: string;
+        description: string;
+        category_name: string;
+        amount_paise: string;
+        date: string;
+      }>(
+        `
+          SELECT id, description, category_name, amount_paise, date::text AS date
+          FROM transactions
+          WHERE user_uid = $1
+            AND type = 'expense'
+            AND date >= $2::date
+            AND date <= $3::date
+          ORDER BY amount_paise DESC
+          LIMIT 5
+        `,
+        [user.uid, currentStart, currentEnd],
+      ),
+    ]);
 
-    const facetArr = await db
-      .collection("transactions")
-      .aggregate<ReportFacetResult>([
-        {
-          $match: {
-            userId: user.userId,
-            date: { $gte: previousStart, $lte: currentEnd },
-          },
-        },
-        {
-          $facet: {
-            currentTotals: [
-              { $match: { date: { $gte: currentStart, $lte: currentEnd } } },
-              {
-                $group: {
-                  _id: "$type",
-                  total: { $sum: "$amount" },
-                  count: { $sum: 1 },
-                },
-              },
-            ],
-            previousTotals: [
-              {
-                $match: { date: { $gte: previousStart, $lte: previousEnd } },
-              },
-              { $group: { _id: "$type", total: { $sum: "$amount" } } },
-            ],
-            chartBuckets: [
-              { $match: { date: { $gte: currentStart, $lte: currentEnd } } },
-              {
-                $group: {
-                  _id: { bucket: bucketExpression, type: "$type" },
-                  total: { $sum: "$amount" },
-                },
-              },
-            ],
-            expenseCategories: [
-              {
-                $match: {
-                  type: "expense",
-                  date: { $gte: currentStart, $lte: currentEnd },
-                },
-              },
-              {
-                $group: {
-                  _id: { $ifNull: ["$category", "Uncategorized"] },
-                  total: { $sum: "$amount" },
-                },
-              },
-              { $sort: { total: -1 } },
-            ],
-            incomeCategories: [
-              {
-                $match: {
-                  type: "income",
-                  date: { $gte: currentStart, $lte: currentEnd },
-                },
-              },
-              {
-                $group: {
-                  _id: { $ifNull: ["$category", "Uncategorized"] },
-                  total: { $sum: "$amount" },
-                },
-              },
-              { $sort: { total: -1 } },
-            ],
-            topExpenses: [
-              {
-                $match: {
-                  type: "expense",
-                  date: { $gte: currentStart, $lte: currentEnd },
-                },
-              },
-              { $sort: { amount: -1 } },
-              { $limit: 5 },
-              {
-                $project: {
-                  description: 1,
-                  category: 1,
-                  amount: 1,
-                  date: 1,
-                },
-              },
-            ],
-          },
-        },
-      ])
-      .toArray();
-
-    const facet = facetArr[0] || {
-      currentTotals: [],
-      previousTotals: [],
-      chartBuckets: [],
-      expenseCategories: [],
-      incomeCategories: [],
-      topExpenses: [],
-    };
-
-    let currentIncome = 0;
-    let currentExpense = 0;
-    let incomeTransactions = 0;
-    let expenseTransactions = 0;
-
-    for (const row of facet.currentTotals) {
-      if (row._id === "income") {
-        currentIncome = Number(row.total) || 0;
-        incomeTransactions = row.count || 0;
-      } else if (row._id === "expense") {
-        currentExpense = Number(row.total) || 0;
-        expenseTransactions = row.count || 0;
-      }
-    }
-
-    let previousIncome = 0;
-    let previousExpense = 0;
-    for (const row of facet.previousTotals) {
-      if (row._id === "income") previousIncome = Number(row.total) || 0;
-      else if (row._id === "expense") previousExpense = Number(row.total) || 0;
-    }
+    const totals = totalsRes.rows[0];
+    const currentIncome = fromPaise(totals?.current_income_paise);
+    const currentExpense = fromPaise(totals?.current_expense_paise);
+    const previousIncome = fromPaise(totals?.previous_income_paise);
+    const previousExpense = fromPaise(totals?.previous_expense_paise);
+    const incomeTransactions = totals?.income_count || 0;
+    const expenseTransactions = totals?.expense_count || 0;
 
     const summary = {
       income: currentIncome,
@@ -207,24 +150,25 @@ export async function GET(req: Request) {
     };
 
     const bucketMap = new Map<string, number>();
-    for (const row of facet.chartBuckets) {
+    for (const row of bucketsRes.rows) {
       bucketMap.set(
-        `${row._id.bucket}:${row._id.type}`,
-        Number(row.total) || 0,
+        `${row.bucket}:${row.type}`,
+        (bucketMap.get(`${row.bucket}:${row.type}`) || 0) +
+          fromPaise(row.total_paise),
       );
     }
 
     const chartData: Array<{ name: string; income: number; expense: number }> =
       [];
-    if (type === "monthly") {
+    if (isMonthly) {
       const daysInMonth = new Date(
         Date.UTC(targetYear, targetMonth + 1, 0),
       ).getUTCDate();
-      for (let day = 1; day <= daysInMonth; day++) {
+      for (let d = 1; d <= daysInMonth; d++) {
         chartData.push({
-          name: `${day}`,
-          income: bucketMap.get(`${day}:income`) || 0,
-          expense: bucketMap.get(`${day}:expense`) || 0,
+          name: `${d}`,
+          income: bucketMap.get(`${d}:income`) || 0,
+          expense: bucketMap.get(`${d}:expense`) || 0,
         });
       }
     } else {
@@ -240,58 +184,40 @@ export async function GET(req: Request) {
       }
     }
 
-    const allCategoryNames = [
-      ...new Set([
-        ...facet.expenseCategories.map((c) => c._id),
-        ...facet.incomeCategories.map((c) => c._id),
-      ]),
-    ];
+    const categoryBreakdown = catTotalsRes.rows
+      .filter((r) => r.type === "expense")
+      .map((r, i) => ({
+        name: r.name || "Uncategorized",
+        value: fromPaise(r.total_paise),
+        color: r.color || EXPENSE_COLORS[i % EXPENSE_COLORS.length],
+      }));
 
-    const categoryDocs =
-      allCategoryNames.length > 0
-        ? await db
-            .collection("categories")
-            .find({ userId: user.userId, name: { $in: allCategoryNames } })
-            .toArray()
-        : [];
-    const colorMap = new Map<string, string>();
-    for (const c of categoryDocs) {
-      if (c.color) colorMap.set(c.name, c.color);
-    }
+    const incomeBreakdown = catTotalsRes.rows
+      .filter((r) => r.type === "income")
+      .map((r, i) => ({
+        name: r.name || "Uncategorized",
+        value: fromPaise(r.total_paise),
+        color: r.color || INCOME_COLORS[i % INCOME_COLORS.length],
+      }));
 
-    const categoryBreakdown = facet.expenseCategories.map((row, index) => ({
-      name: row._id,
-      value: Number(row.total) || 0,
-      color:
-        colorMap.get(row._id) || EXPENSE_COLORS[index % EXPENSE_COLORS.length],
-    }));
-
-    const incomeBreakdown = facet.incomeCategories.map((row, index) => ({
-      name: row._id,
-      value: Number(row.total) || 0,
-      color:
-        colorMap.get(row._id) || INCOME_COLORS[index % INCOME_COLORS.length],
-    }));
-
-    const topTransactions = facet.topExpenses.map((t) => ({
-      _id: t._id,
-      description: t.description || t.category || "Unnamed",
-      category: t.category || "Uncategorized",
-      amount: Number(t.amount) || 0,
-      date: t.date,
+    const topTransactions = topRes.rows.map((t) => ({
+      id: t.id,
+      description: t.description || t.category_name || "Unnamed",
+      category: t.category_name || "Uncategorized",
+      amount: fromPaise(t.amount_paise),
+      date: String(t.date).slice(0, 10),
     }));
 
     const totalTransactions = incomeTransactions + expenseTransactions;
     const savingsRate =
       summary.income > 0 ? (summary.net / summary.income) * 100 : 0;
 
-    const daysInPeriod =
-      type === "monthly"
-        ? new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
-        : (targetYear % 4 === 0 && targetYear % 100 !== 0) ||
-            targetYear % 400 === 0
-          ? 366
-          : 365;
+    const daysInPeriod = isMonthly
+      ? new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
+      : (targetYear % 4 === 0 && targetYear % 100 !== 0) ||
+          targetYear % 400 === 0
+        ? 366
+        : 365;
 
     const dailyAverageExpense =
       daysInPeriod > 0 ? summary.expense / daysInPeriod : 0;
@@ -305,7 +231,7 @@ export async function GET(req: Request) {
         chartData[0],
       );
       if (peak.expense > 0) {
-        if (type === "monthly") {
+        if (isMonthly) {
           const dayNum = Number.parseInt(peak.name, 10);
           const dateObj = new Date(Date.UTC(targetYear, targetMonth, dayNum));
           highestSpendPeriod = {

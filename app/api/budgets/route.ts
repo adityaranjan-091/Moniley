@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
 import { ensureCategory } from "@/lib/server/categories";
-import { getDb } from "@/lib/server/mongodb";
+import { query } from "@/lib/server/db";
+import { ensureUserRow } from "@/lib/server/users";
 import {
-  getUtcMonthBounds,
-  parseObjectId,
+  fromPaise,
+  getCurrentMonthDateRange,
+  isValidUuid,
   parsePositiveAmount,
+  toPaise,
 } from "@/lib/server/validation";
 
 export async function GET(req: Request) {
@@ -14,82 +17,57 @@ export async function GET(req: Request) {
   const { user } = authResult;
 
   try {
-    const db = await getDb();
-    const { start, end } = getUtcMonthBounds();
+    const { startDate, endDate } = getCurrentMonthDateRange();
 
-    const [budgets, spendingRows] = await Promise.all([
-      db.collection("budgets").find({ userId: user.userId }).toArray(),
-      db
-        .collection("transactions")
-        .aggregate<{
-          _id: { categoryId: string | null; category: string | null };
-          total: number;
-        }>([
-          {
-            $match: {
-              userId: user.userId,
-              type: "expense",
-              date: { $gte: start, $lte: end },
-            },
-          },
-          {
-            $group: {
-              _id: {
-                categoryId: {
-                  $cond: [
-                    { $ifNull: ["$categoryId", false] },
-                    { $toString: "$categoryId" },
-                    null,
-                  ],
-                },
-                category: "$category",
-              },
-              total: { $sum: "$amount" },
-            },
-          },
-        ])
-        .toArray(),
-    ]);
+    const res = await query<{
+      id: string;
+      category_id: string;
+      category: string;
+      category_color: string;
+      category_icon: string;
+      amount_paise: string;
+      spent_paise: string;
+    }>(
+      `
+        SELECT
+          b.id,
+          b.category_id,
+          c.name AS category,
+          c.color AS category_color,
+          c.icon AS category_icon,
+          b.amount_paise,
+          COALESCE(SUM(t.amount_paise), 0) AS spent_paise
+        FROM budgets b
+        INNER JOIN categories c ON c.id = b.category_id
+        LEFT JOIN transactions t
+          ON t.user_uid = b.user_uid
+          AND t.type = 'expense'
+          AND t.date >= $2::date
+          AND t.date <= $3::date
+          AND (t.category_id = b.category_id OR (t.category_id IS NULL AND t.category_name = c.name))
+        WHERE b.user_uid = $1
+        GROUP BY b.id, b.category_id, c.name, c.color, c.icon, b.amount_paise
+        ORDER BY c.name ASC
+      `,
+      [user.uid, startDate, endDate],
+    );
 
-    const spendingById = new Map<string, number>();
-    const spendingByName = new Map<string, number>();
-
-    for (const row of spendingRows) {
-      const amount = Number(row.total) || 0;
-      if (row._id.categoryId) {
-        spendingById.set(
-          row._id.categoryId,
-          (spendingById.get(row._id.categoryId) || 0) + amount,
-        );
-      }
-      if (row._id.category) {
-        spendingByName.set(
-          row._id.category,
-          (spendingByName.get(row._id.category) || 0) + amount,
-        );
-      }
-    }
-
-    const budgetsWithStats = budgets.map((b) => {
-      const idKey = b.categoryId ? b.categoryId.toString() : null;
-      const spentByIdVal = idKey ? spendingById.get(idKey) : undefined;
-      const spent =
-        spentByIdVal !== undefined
-          ? spentByIdVal
-          : spendingByName.get(b.category) || 0;
-      const percentage = b.amount > 0 ? (spent / b.amount) * 100 : 0;
-
+    const budgets = res.rows.map((r) => {
+      const amount = fromPaise(r.amount_paise);
+      const spent = fromPaise(r.spent_paise);
       return {
-        ...b,
+        id: r.id,
+        categoryId: r.category_id,
+        category: r.category,
+        categoryColor: r.category_color,
+        categoryIcon: r.category_icon,
+        amount,
         spent,
-        percentage,
+        percentage: amount > 0 ? (spent / amount) * 100 : 0,
       };
     });
 
-    return NextResponse.json(
-      { success: true, budgets: budgetsWithStats },
-      { status: 200 },
-    );
+    return NextResponse.json({ success: true, budgets }, { status: 200 });
   } catch (error) {
     console.error("GET /api/budgets error:", error);
     return NextResponse.json(
@@ -119,30 +97,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = await getDb();
-    const categoryId = await ensureCategory(
-      db,
-      user.userId,
-      categoryName,
-      "expense",
-    );
+    await ensureUserRow(user);
+    const categoryId = await ensureCategory(user.uid, categoryName, "expense");
 
-    const now = new Date();
-    await db.collection("budgets").updateOne(
-      { userId: user.userId, category: categoryName },
-      {
-        $set: {
-          userId: user.userId,
-          category: categoryName,
-          categoryId,
-          amount: parsedAmount,
-          updatedAt: now,
-        },
-        $setOnInsert: {
-          createdAt: now,
-        },
-      },
-      { upsert: true },
+    await query(
+      `
+        INSERT INTO budgets (user_uid, category_id, amount_paise)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (user_uid, category_id)
+        DO UPDATE SET amount_paise = EXCLUDED.amount_paise, updated_at = NOW()
+      `,
+      [user.uid, categoryId, toPaise(parsedAmount)],
     );
 
     return NextResponse.json(
@@ -165,21 +130,21 @@ export async function DELETE(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const objectId = parseObjectId(url.searchParams.get("id"));
+    const id = url.searchParams.get("id");
 
-    if (!objectId) {
+    if (!isValidUuid(id)) {
       return NextResponse.json(
         { success: false, message: "Invalid or missing budget ID" },
         { status: 400 },
       );
     }
 
-    const db = await getDb();
-    const result = await db
-      .collection("budgets")
-      .deleteOne({ _id: objectId, userId: user.userId });
+    const res = await query(
+      `DELETE FROM budgets WHERE id = $1 AND user_uid = $2`,
+      [id, user.uid],
+    );
 
-    if (result.deletedCount === 1) {
+    if (res.rowCount === 1) {
       return NextResponse.json(
         { success: true, message: "Deleted" },
         { status: 200 },

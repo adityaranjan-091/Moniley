@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
+import { query, withTransaction } from "@/lib/server/db";
 
 export async function DELETE(req: Request) {
   const authResult = await requireAuth(req);
@@ -10,47 +10,44 @@ export async function DELETE(req: Request) {
   try {
     const url = new URL(req.url);
     const type = url.searchParams.get("type");
-    const db = await getDb();
 
     if (type === "reset") {
-      await Promise.all([
-        db.collection("transactions").deleteMany({ userId: user.userId }),
-        db.collection("budgets").deleteMany({ userId: user.userId }),
-        db.collection("goals").deleteMany({ userId: user.userId }),
-        db.collection("chat_conversations").deleteMany({ userId: user.userId }),
-        db
-          .collection("categories")
-          .deleteMany({ userId: user.userId, isDefault: { $ne: true } }),
-      ]);
-      return NextResponse.json({
-        success: true,
-        message: "Data reset successfully",
+      await withTransaction(async (client) => {
+        await client.query(`DELETE FROM transactions WHERE user_uid = $1`, [
+          user.uid,
+        ]);
+        await client.query(`DELETE FROM budgets WHERE user_uid = $1`, [
+          user.uid,
+        ]);
+        await client.query(`DELETE FROM goals WHERE user_uid = $1`, [
+          user.uid,
+        ]);
+        await client.query(
+          `DELETE FROM chat_conversations WHERE user_uid = $1`,
+          [user.uid],
+        );
+        await client.query(
+          `DELETE FROM categories WHERE user_uid = $1 AND is_default = FALSE`,
+          [user.uid],
+        );
       });
+
+      return NextResponse.json({ success: true });
     }
 
     if (type === "account") {
-      await Promise.all([
-        db.collection("users").deleteOne({ email: user.userId }),
-        db.collection("transactions").deleteMany({ userId: user.userId }),
-        db.collection("budgets").deleteMany({ userId: user.userId }),
-        db.collection("goals").deleteMany({ userId: user.userId }),
-        db.collection("chat_conversations").deleteMany({ userId: user.userId }),
-        db.collection("categories").deleteMany({ userId: user.userId }),
-      ]);
-      return NextResponse.json({
-        success: true,
-        message: "Account data deleted successfully",
-      });
+      await query(`DELETE FROM users WHERE uid = $1`, [user.uid]);
+      return NextResponse.json({ success: true });
     }
 
     return NextResponse.json(
-      { success: false, message: "Invalid type" },
+      { error: "Invalid delete type. Expected 'reset' or 'account'." },
       { status: 400 },
     );
-  } catch (error) {
-    console.error("DELETE /api/settings/data error:", error);
+  } catch (err) {
+    console.error("Failed to delete user data:", err);
     return NextResponse.json(
-      { success: false, message: "Server error" },
+      { error: "Failed to delete user data" },
       { status: 500 },
     );
   }

@@ -68,20 +68,17 @@ export default function ReportsPage() {
     if (!user) return;
     setLoading(true);
     try {
-      const queryParams = new URLSearchParams({
+      const targetYear = Number.parseInt(selectedYear, 10);
+      const targetMonth = Number.parseInt(selectedMonth, 10);
+      const params = new URLSearchParams({
         type: reportType,
-        year: selectedYear,
+        year: String(targetYear),
+        month: String(targetMonth),
       });
-
-      if (reportType === "monthly") {
-        queryParams.append("month", selectedMonth);
-      }
-
-      const res = await apiFetch(`/api/reports?${queryParams.toString()}`);
-      const json = await res.json();
-      if (json.success) {
-        setData(json.data);
-      }
+      const res = await apiFetch(`/api/reports?${params.toString()}`);
+      if (!res.ok) throw new Error("Failed to fetch report");
+      const json = (await res.json()) as { data: ReportData };
+      setData(json.data);
     } catch (error) {
       console.error("Failed to fetch report:", error);
     } finally {
@@ -546,7 +543,7 @@ export default function ReportsPage() {
                     <tbody>
                       {data.topTransactions.map((t, i) => (
                         <tr
-                          key={t._id}
+                          key={t.id}
                           className="border-b last:border-0 hover:bg-muted/30 transition-colors"
                         >
                           <td className="py-3 pr-4 text-muted-foreground">

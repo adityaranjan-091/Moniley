@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/mongodb";
+import { query } from "@/lib/server/db";
+import { ensureUserRow } from "@/lib/server/users";
 
 export async function GET(req: Request) {
   const authResult = await requireAuth(req);
@@ -8,46 +9,38 @@ export async function GET(req: Request) {
   const { user } = authResult;
 
   try {
-    const db = await getDb();
+    await ensureUserRow(user);
 
-    const [existingUser, transactionCount, budgetCount] = await Promise.all([
-      db.collection("users").findOne({ email: user.userId }),
-      db.collection("transactions").countDocuments({ userId: user.userId }),
-      db.collection("budgets").countDocuments({ userId: user.userId }),
+    const [userRes, txCountRes, budgetCountRes] = await Promise.all([
+      query<{
+        name: string;
+        email: string;
+        image: string;
+        created_at: string;
+      }>(
+        `SELECT name, email, image, created_at FROM users WHERE uid = $1`,
+        [user.uid],
+      ),
+      query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM transactions WHERE user_uid = $1`,
+        [user.uid],
+      ),
+      query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM budgets WHERE user_uid = $1`,
+        [user.uid],
+      ),
     ]);
 
-    let userDoc = existingUser;
-    if (!userDoc) {
-      const now = new Date();
-      await db.collection("users").updateOne(
-        { email: user.userId },
-        {
-          $setOnInsert: {
-            email: user.email,
-            firebaseUid: user.uid,
-            name: user.name || "",
-            image: "",
-            createdAt: now,
-          },
-          $set: { updatedAt: now },
-        },
-        { upsert: true },
-      );
-      userDoc = await db.collection("users").findOne({ email: user.userId });
-    }
-
-    const memberSince =
-      userDoc?.createdAt || userDoc?._id?.getTimestamp() || new Date();
-
+    const u = userRes.rows[0];
     return NextResponse.json({
       success: true,
       data: {
-        name: userDoc?.name || user.name || "",
-        email: userDoc?.email || user.email,
-        image: userDoc?.image || "",
-        memberSince,
-        transactionCount,
-        budgetCount,
+        name: u?.name || user.name || "",
+        email: u?.email || user.email,
+        image: u?.image || "",
+        memberSince: u?.created_at || new Date().toISOString(),
+        transactionCount: txCountRes.rows[0]?.count || 0,
+        budgetCount: budgetCountRes.rows[0]?.count || 0,
       },
     });
   } catch (error) {
@@ -66,29 +59,10 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const name =
-      typeof body.name === "string" ? body.name.trim() : user.name || "";
-    const image = typeof body.image === "string" ? body.image : "";
-    const now = new Date();
+    const name = typeof body.name === "string" ? body.name.trim() : undefined;
+    const image = typeof body.image === "string" ? body.image : undefined;
 
-    const db = await getDb();
-    await db.collection("users").updateOne(
-      { email: user.userId },
-      {
-        $setOnInsert: {
-          email: user.email,
-          createdAt: now,
-        },
-        $set: {
-          firebaseUid: user.uid,
-          ...(name ? { name } : {}),
-          ...(image ? { image } : {}),
-          updatedAt: now,
-        },
-      },
-      { upsert: true },
-    );
-
+    await ensureUserRow(user, name, image);
     return NextResponse.json({ success: true, message: "Profile synced" });
   } catch (error) {
     console.error("POST /api/profile error:", error);
@@ -115,22 +89,10 @@ export async function PATCH(req: Request) {
       );
     }
 
-    const db = await getDb();
-    const now = new Date();
-    await db.collection("users").updateOne(
-      { email: user.userId },
-      {
-        $set: {
-          name: trimmedName,
-          email: user.email,
-          firebaseUid: user.uid,
-          updatedAt: now,
-        },
-        $setOnInsert: {
-          createdAt: now,
-        },
-      },
-      { upsert: true },
+    await ensureUserRow(user, trimmedName);
+    await query(
+      `UPDATE users SET name = $2, updated_at = NOW() WHERE uid = $1`,
+      [user.uid, trimmedName],
     );
 
     return NextResponse.json({ success: true, message: "Profile updated" });

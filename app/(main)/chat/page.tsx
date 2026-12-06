@@ -18,6 +18,7 @@ import {
   Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
 import {
@@ -25,19 +26,7 @@ import {
   renderMarkdown,
   TypingIndicator,
 } from "@/components/chat/MarkdownContent";
-
-type Message = {
-  role: "user" | "assistant";
-  content: string;
-  timestamp?: string;
-};
-
-type Conversation = {
-  _id: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-};
+import type { ChatConversation, ChatMessage } from "@/lib/types";
 
 const SUGGESTED_PROMPTS = [
   {
@@ -84,13 +73,14 @@ function formatTimeAgo(dateStr: string, nowMs: number | null): string {
 
 export default function ChatPage() {
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
   const sessionReady = !authLoading && !!user;
 
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<
     string | null
   >(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -117,10 +107,9 @@ export default function ChatPage() {
     if (!user) return;
     try {
       const res = await apiFetch("/api/chat/history");
-      const json = await res.json();
-      if (json.success) {
-        setConversations(json.conversations);
-      }
+      if (!res.ok) throw new Error("Failed to fetch conversations");
+      const json = (await res.json()) as { conversations: ChatConversation[] };
+      setConversations(json.conversations || []);
     } catch (e) {
       console.error("Failed to fetch conversations", e);
     } finally {
@@ -141,16 +130,28 @@ export default function ChatPage() {
         const res = await apiFetch(
           `/api/chat/history?conversationId=${encodeURIComponent(convId)}`,
         );
-        const json = await res.json();
-        if (json.success) {
-          setMessages(json.conversation.messages || []);
+        if (!res.ok) throw new Error("Failed to load conversation");
+        const json = (await res.json()) as {
+          conversation?: { messages: ChatMessage[] };
+        };
+        const conv = json.conversation;
+        if (conv) {
+          setMessages(
+            conv.messages.map((m) => ({
+              id: m.id,
+              role: m.role === "assistant" ? "assistant" : "user",
+              content: m.content,
+              createdAt: m.createdAt,
+            })),
+          );
           setActiveConversationId(convId);
         }
       } catch (e) {
         console.error("Failed to load conversation", e);
+        toast({ title: "Failed to load conversation", variant: "error" });
       }
     },
-    [user],
+    [toast, user],
   );
 
   const startNewChat = () => {
@@ -160,19 +161,22 @@ export default function ChatPage() {
     textareaRef.current?.focus();
   };
 
-  const deleteConversation = async (convId: string, e: React.MouseEvent) => {
+  const handleDeleteConversation = async (
+    convId: string,
+    e: React.MouseEvent,
+  ) => {
     e.stopPropagation();
     try {
       const res = await apiFetch(
         `/api/chat/history?id=${encodeURIComponent(convId)}`,
         { method: "DELETE" },
       );
-      if (res.ok) {
-        setConversations((prev) => prev.filter((c) => c._id !== convId));
-        if (activeConversationId === convId) startNewChat();
-      }
+      if (!res.ok) throw new Error("Failed to delete conversation");
+      setConversations((prev) => prev.filter((c) => c.id !== convId));
+      if (activeConversationId === convId) startNewChat();
     } catch (err) {
       console.error("Failed to delete conversation", err);
+      toast({ title: "Failed to delete conversation", variant: "error" });
     }
   };
 
@@ -197,8 +201,12 @@ export default function ChatPage() {
     const msgText = (text || input).trim();
     if (!msgText || isStreaming || !sessionReady) return;
 
-    const userMsg: Message = { role: "user", content: msgText };
-    setMessages((prev) => [...prev, userMsg, { role: "assistant", content: "" }]);
+    const userMsg: ChatMessage = { role: "user", content: msgText };
+    setMessages((prev) => [
+      ...prev,
+      userMsg,
+      { role: "assistant", content: "" },
+    ]);
     setInput("");
     setIsStreaming(true);
 
@@ -216,7 +224,10 @@ export default function ChatPage() {
         }),
       });
 
-      if (!res.ok) throw new Error("Chat request failed");
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.message || "Chat request failed");
+      }
 
       const reader = res.body?.getReader();
       const decoder = new TextDecoder();
@@ -241,8 +252,7 @@ export default function ChatPage() {
             const payload = JSON.parse(line.slice(6));
 
             if (payload.error) {
-              console.error("Stream error:", payload.error);
-              break;
+              throw new Error(payload.error);
             }
 
             if (payload.done) {
@@ -265,18 +275,23 @@ export default function ChatPage() {
                 return updated;
               });
             }
-          } catch {
-            // Skip malformed JSON frames
+          } catch (parseErr) {
+            if (parseErr instanceof SyntaxError) continue;
+            throw parseErr;
           }
         }
       }
     } catch (err) {
       console.error("Send message error:", err);
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : "Sorry, I encountered an error. Please try again.";
       setMessages((prev) => {
         const updated = [...prev];
         updated[updated.length - 1] = {
           role: "assistant",
-          content: "Sorry, I encountered an error. Please try again.",
+          content: errMsg,
         };
         return updated;
       });
@@ -399,29 +414,29 @@ export default function ChatPage() {
             ) : (
               filteredConversations.map((conv) => (
                 <div
-                  key={conv._id}
+                  key={conv.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => loadConversation(conv._id)}
+                  onClick={() => loadConversation(conv.id)}
                   onKeyDown={(e) =>
-                    e.key === "Enter" && loadConversation(conv._id)
+                    e.key === "Enter" && loadConversation(conv.id)
                   }
                   className={`group w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm cursor-pointer transition-all duration-300 ease-out relative overflow-hidden ${
-                    activeConversationId === conv._id
+                    activeConversationId === conv.id
                       ? "bg-primary/10 text-foreground border border-primary/20 shadow-[0_2px_10px_color-mix(in_oklch,var(--primary),transparent_90%)]"
                       : "text-muted-foreground hover:text-foreground hover:bg-card/80 border border-transparent"
                   }`}
                 >
                   <div
                     className={`flex items-center justify-center w-7 h-7 rounded-lg shrink-0 transition-colors ${
-                      activeConversationId === conv._id
+                      activeConversationId === conv.id
                         ? "bg-primary/15"
                         : "bg-muted/50 group-hover:bg-primary/10"
                     }`}
                   >
                     <MessageSquare
                       className={`w-3.5 h-3.5 transition-colors ${
-                        activeConversationId === conv._id
+                        activeConversationId === conv.id
                           ? "text-primary"
                           : "text-muted-foreground/50 group-hover:text-primary/70"
                       }`}
@@ -430,7 +445,7 @@ export default function ChatPage() {
                   <div className="flex-1 min-w-0">
                     <p
                       className={`truncate text-[13px] leading-tight ${
-                        activeConversationId === conv._id
+                        activeConversationId === conv.id
                           ? "font-semibold"
                           : "font-medium"
                       }`}
@@ -442,7 +457,7 @@ export default function ChatPage() {
                     </p>
                   </div>
                   <button
-                    onClick={(e) => deleteConversation(conv._id, e)}
+                    onClick={(e) => handleDeleteConversation(conv.id, e)}
                     className="opacity-0 group-hover:opacity-100 transition-all duration-200 p-1.5 hover:bg-destructive/10 hover:text-destructive rounded-lg"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -496,9 +511,8 @@ export default function ChatPage() {
                   Hi! I&apos;m your Financial Advisor
                 </h2>
                 <p className="text-sm text-muted-foreground mb-6 max-w-md leading-relaxed">
-                  I have real-time access to your financial data. Ask me
-                  anything about your spending, budgets, savings, or get
-                  personalized advice.
+                  I have real-time access to your financial data and can query
+                  custom date ranges or set budgets and goals for you.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg">
@@ -536,7 +550,7 @@ export default function ChatPage() {
               <div className="max-w-4xl mx-auto px-4 pt-14 pb-6 md:py-6 space-y-1">
                 {messages.map((msg, idx) => (
                   <div
-                    key={idx}
+                    key={msg.id || idx}
                     className={`flex gap-3 py-3 animate-in fade-in slide-in-from-bottom-2 duration-300 ${
                       msg.role === "user" ? "justify-end" : "justify-start"
                     }`}

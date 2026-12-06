@@ -1,32 +1,43 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
-import type { TransactionType } from "@/lib/types";
-
-interface TransactionItem {
-  _id: string;
-  amount: number;
-  description: string;
-  category?: string;
-  date: string | Date;
-  notes?: string;
-  type: TransactionType;
-}
+import type { Transaction, TransactionType } from "@/lib/types";
 
 interface TransactionManagerProps {
   type: TransactionType;
 }
 
+const PAGE_SIZE = 25;
+
 const CONFIG = {
   income: {
     heading: "Add Income",
     listHeading: "Recent Incomes",
-    emptyText: "No incomes yet.",
-    deleteConfirm: "Delete this income?",
+    emptyText: "No incomes found for this filter.",
     addedText: "Income added",
     submitLabel: "Add Income",
     descLabel: "Source",
@@ -51,13 +62,14 @@ const CONFIG = {
     amountClass: "font-semibold text-green-600 dark:text-green-400",
     submitBtnClass:
       "w-full md:w-auto bg-green-600 hover:bg-green-700 text-white",
+    defaultColor: "#10b981",
+    defaultIcon: "📈",
   },
   expense: {
     heading: "Expenses",
     listHeading: "Recent Expenses",
-    emptyText: "No expenses recorded yet.",
-    deleteConfirm: "Delete this expense?",
-    addedText: "Expense added successfully",
+    emptyText: "No expenses found for this filter.",
+    addedText: "Expense added",
     submitLabel: "Add Expense",
     descLabel: "Description",
     descPlaceholder: "e.g., Coffee, Groceries",
@@ -80,11 +92,14 @@ const CONFIG = {
     amountPrefix: "-",
     amountClass: "font-bold text-rose-500",
     submitBtnClass: "w-full md:w-auto",
+    defaultColor: "#8b5cf6",
+    defaultIcon: "📉",
   },
 } as const;
 
 export default function TransactionManager({ type }: TransactionManagerProps) {
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
   const cfg = CONFIG[type];
 
   const [amount, setAmount] = useState("");
@@ -96,50 +111,75 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
   const [category, setCategory] = useState("");
   const [notes, setNotes] = useState("");
   const [categoriesList, setCategoriesList] = useState<
-    { _id: string; name: string }[]
+    { id: string; name: string }[]
   >([]);
-  const [items, setItems] = useState<TransactionItem[]>([]);
+  const [items, setItems] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [isCategorizing, setIsCategorizing] = useState(false);
-  const [message, setMessage] = useState<{
-    text: string;
-    isError?: boolean;
-  } | null>(null);
 
-  const loadData = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const [txRes, catRes] = await Promise.all([
-        apiFetch(`/api/transactions?type=${type}`),
-        apiFetch(`/api/categories?type=${type}`),
-      ]);
-      const [txJson, catJson] = await Promise.all([
-        txRes.json(),
-        catRes.json(),
-      ]);
+  const [editingItem, setEditingItem] = useState<Transaction | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
 
-      if (txJson.success) {
-        setItems(txJson.transactions || []);
+  const loadData = useCallback(
+    async (offset = 0, append = false) => {
+      if (!user) return;
+      if (append) {
+        setLoadingMore(true);
       } else {
-        setMessage({
-          text: txJson.message || `Failed to load ${type}s`,
-          isError: true,
+        setLoading(true);
+      }
+
+      try {
+        const txParams = new URLSearchParams({
+          type,
+          limit: String(PAGE_SIZE + 1),
+          offset: String(offset),
         });
+        if (filterStartDate) txParams.set("startDate", filterStartDate);
+        if (filterEndDate) txParams.set("endDate", filterEndDate);
+
+        const [txRes, catRes] = await Promise.all([
+          apiFetch(`/api/transactions?${txParams.toString()}`),
+          append
+            ? Promise.resolve(null)
+            : apiFetch(`/api/categories?type=${type}`),
+        ]);
+        if (!txRes.ok) throw new Error(`Failed to fetch ${type}s`);
+
+        const txJson = (await txRes.json()) as { transactions: Transaction[] };
+        const fetched = txJson.transactions || [];
+        const pageSlice = fetched.slice(0, PAGE_SIZE);
+
+        setHasMore(fetched.length > PAGE_SIZE);
+        setItems((prev) => (append ? [...prev, ...pageSlice] : pageSlice));
+
+        if (catRes && catRes.ok) {
+          const catJson = (await catRes.json()) as {
+            categories: Array<{ id: string; name: string }>;
+          };
+          setCategoriesList(
+            (catJson.categories || []).map((c) => ({ id: c.id, name: c.name })),
+          );
+        }
+      } catch (err) {
+        console.error(`Failed to load ${type}s:`, err);
+        toast({ title: `Failed to load ${type}s`, variant: "error" });
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
       }
-      if (catJson.success) {
-        setCategoriesList(catJson.categories || []);
-      }
-    } catch {
-      setMessage({ text: `Failed to load ${type}s`, isError: true });
-    } finally {
-      setLoading(false);
-    }
-  }, [type, user]);
+    },
+    [filterEndDate, filterStartDate, toast, type, user],
+  );
 
   useEffect(() => {
     if (authLoading || !user) return;
-    const timer = setTimeout(() => void loadData(), 0);
+    const timer = setTimeout(() => void loadData(0, false), 0);
     return () => clearTimeout(timer);
   }, [authLoading, loadData, user]);
 
@@ -147,13 +187,13 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
     if (!smartInput.trim()) return;
     try {
       setIsCategorizing(true);
-      setMessage(null);
       const res = await apiFetch("/api/smart-categorize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: smartInput,
           type,
+          categories: categoriesList.map((c) => c.name),
         }),
       });
       const json = await res.json();
@@ -167,14 +207,15 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
         ) {
           setDescription(json.data.description);
         }
+        toast({ title: "Form auto-filled by AI", variant: "success" });
       } else {
-        setMessage({
-          text: json.message || "Failed to auto-categorize",
-          isError: true,
+        toast({
+          title: json.message || "Failed to auto-categorize",
+          variant: "error",
         });
       }
     } catch {
-      setMessage({ text: "Error calling smart categorization", isError: true });
+      toast({ title: "Error calling smart categorization", variant: "error" });
     } finally {
       setIsCategorizing(false);
     }
@@ -182,65 +223,106 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setMessage(null);
-
-    if (!description.trim() || !amount || Number(amount) <= 0) {
-      setMessage({
-        text: `Please provide a valid ${cfg.descLabel.toLowerCase()} and positive amount`,
-        isError: true,
+    const numericAmount = Number(amount);
+    if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      toast({
+        title: `Please provide a valid ${cfg.descLabel.toLowerCase()} and positive amount`,
+        variant: "error",
       });
       return;
     }
 
     try {
       setLoading(true);
+      const categoryName = category.trim() || "Other";
+
       const res = await apiFetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type,
-          amount: Number(amount),
+          amount: numericAmount,
+          category: categoryName,
+          date: date || new Date().toISOString().slice(0, 10),
           description: description.trim(),
-          category: category.trim(),
-          date,
           notes: type === "income" ? notes.trim() : "",
         }),
       });
-      const json = await res.json();
-      if (json.success) {
-        setItems((prev) => [json.transaction, ...prev]);
-        setAmount("");
-        setDescription("");
-        setNotes("");
-        setCategory("");
-        setMessage({ text: cfg.addedText });
-        setTimeout(() => setMessage(null), 3000);
-      } else {
-        setMessage({
-          text: json.message || `Failed to add ${type}`,
-          isError: true,
-        });
-      }
-    } catch {
-      setMessage({ text: "Server error", isError: true });
+      if (!res.ok) throw new Error(`Failed to add ${type}`);
+
+      setAmount("");
+      setDescription("");
+      setNotes("");
+      setCategory("");
+      toast({ title: cfg.addedText, variant: "success" });
+      await loadData(0, false);
+    } catch (err) {
+      console.error(`Failed to add ${type}:`, err);
+      toast({ title: `Failed to add ${type}`, variant: "error" });
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm(cfg.deleteConfirm)) return;
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingItem) return;
+    if (
+      !editingItem.description.trim() ||
+      !Number.isFinite(editingItem.amount) ||
+      editingItem.amount <= 0
+    ) {
+      toast({
+        title: "Description and positive amount are required",
+        variant: "error",
+      });
+      return;
+    }
+
+    setEditSaving(true);
     try {
-      const res = await apiFetch(`/api/transactions?id=${encodeURIComponent(id)}`, {
+      const categoryName = editingItem.category.trim() || "Other";
+
+      const res = await apiFetch("/api/transactions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingItem.id,
+          type,
+          amount: editingItem.amount,
+          category: categoryName,
+          date: editingItem.date,
+          description: editingItem.description.trim(),
+          notes: editingItem.notes?.trim() || "",
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to update transaction");
+
+      setEditingItem(null);
+      toast({ title: "Transaction updated", variant: "success" });
+      await loadData(0, false);
+    } catch (err) {
+      console.error("Failed to update transaction:", err);
+      toast({ title: "Failed to update transaction", variant: "error" });
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
+    try {
+      const res = await apiFetch(`/api/transactions?id=${id}`, {
         method: "DELETE",
       });
-      if (res.ok) {
-        setItems((prev) => prev.filter((item) => item._id !== id));
-      } else {
-        setMessage({ text: "Failed to delete", isError: true });
-      }
-    } catch {
-      setMessage({ text: "Error deleting transaction", isError: true });
+      if (!res.ok) throw new Error("Failed to delete transaction");
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      toast({ title: "Transaction deleted", variant: "success" });
+    } catch (err) {
+      console.error(err);
+      toast({ title: "Failed to delete transaction", variant: "error" });
     }
   }
 
@@ -324,7 +406,7 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
               />
               <datalist id={cfg.datalistId}>
                 {categoriesList.map((c) => (
-                  <option key={c._id} value={c.name} />
+                  <option key={c.id} value={c.name} />
                 ))}
               </datalist>
             </div>
@@ -359,30 +441,67 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
             >
               {loading ? "Saving..." : cfg.submitLabel}
             </Button>
-            {message && (
-              <span
-                className={`text-sm font-medium ${
-                  message.isError ? "text-destructive" : "text-green-600"
-                }`}
-              >
-                {message.text}
-              </span>
-            )}
           </div>
         </form>
       </div>
 
+      {/* Date Range Filters */}
+      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3">
+        <div>
+          <Label htmlFor={`${type}-from`} className="text-xs text-muted-foreground">
+            From
+          </Label>
+          <Input
+            id={`${type}-from`}
+            type="date"
+            value={filterStartDate}
+            onChange={(e) => setFilterStartDate(e.target.value)}
+            className="h-8 w-40 text-xs"
+          />
+        </div>
+        <div>
+          <Label htmlFor={`${type}-to`} className="text-xs text-muted-foreground">
+            To
+          </Label>
+          <Input
+            id={`${type}-to`}
+            type="date"
+            value={filterEndDate}
+            onChange={(e) => setFilterEndDate(e.target.value)}
+            className="h-8 w-40 text-xs"
+          />
+        </div>
+        {(filterStartDate || filterEndDate) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => {
+              setFilterStartDate("");
+              setFilterEndDate("");
+            }}
+          >
+            Clear Filter
+          </Button>
+        )}
+      </div>
+
       <div className={cfg.summaryClass}>
-        <div className="text-sm">{items.length} record(s)</div>
+        <div className="text-sm">{items.length} record(s) loaded</div>
         <div className={cfg.totalClass}>
-          Total: ₹{total.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          Total: ₹
+          {total.toLocaleString("en-IN", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}
         </div>
       </div>
 
-      <section>
-        <h2 className="text-xl font-medium mb-3">{cfg.listHeading}</h2>
+      <section className="space-y-4">
+        <h2 className="text-xl font-medium">{cfg.listHeading}</h2>
         {loading && items.length === 0 ? (
-          <div className="text-sm">Loading...</div>
+          <div className="text-sm text-muted-foreground">Loading...</div>
         ) : items.length === 0 ? (
           <div className="text-sm text-muted-foreground p-6 bg-muted/20 rounded-lg text-center">
             {cfg.emptyText}
@@ -391,12 +510,12 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
           <ul className="space-y-2.5">
             {items.map((item) => (
               <li
-                key={item._id}
+                key={item.id}
                 className="group bg-card border rounded-lg p-4 flex justify-between items-center hover:shadow-md transition-all"
               >
                 <div className="flex flex-col gap-1">
                   <div className="font-medium text-foreground">
-                    {item.description}
+                    {item.description || item.category}
                   </div>
                   <div className="text-xs text-muted-foreground flex items-center gap-2">
                     {item.category && (
@@ -408,24 +527,165 @@ export default function TransactionManager({ type }: TransactionManagerProps) {
                     {item.notes && <span>• {item.notes}</span>}
                   </div>
                 </div>
-                <div className="text-right flex items-center gap-4">
+                <div className="text-right flex items-center gap-2 sm:gap-3">
                   <div className={cfg.amountClass}>
                     {cfg.amountPrefix} ₹{Number(item.amount).toFixed(2)}
                   </div>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="opacity-0 group-hover:opacity-100 transition-opacity text-destructive hover:text-destructive hover:bg-destructive/10"
-                    onClick={() => handleDelete(item._id)}
+                    size="icon"
+                    aria-label="Edit transaction"
+                    className="h-8 w-8 opacity-70 group-hover:opacity-100 text-muted-foreground hover:text-foreground"
+                    onClick={() => setEditingItem(item)}
                   >
-                    Delete
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Delete transaction"
+                    className="h-8 w-8 opacity-70 group-hover:opacity-100 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    onClick={() => setDeleteTarget(item)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </li>
             ))}
           </ul>
         )}
+
+        {hasMore && (
+          <div className="flex justify-center pt-2">
+            <Button
+              variant="outline"
+              disabled={loadingMore}
+              onClick={() => void loadData(items.length, true)}
+            >
+              {loadingMore ? "Loading..." : "Load More"}
+            </Button>
+          </div>
+        )}
       </section>
+
+      {/* Edit Modal */}
+      <Dialog
+        open={!!editingItem}
+        onOpenChange={(open) => !open && setEditingItem(null)}
+      >
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>Edit Transaction</DialogTitle>
+          </DialogHeader>
+          {editingItem && (
+            <form onSubmit={handleSaveEdit} className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label htmlFor="edit-desc">{cfg.descLabel}</Label>
+                <Input
+                  id="edit-desc"
+                  value={editingItem.description}
+                  onChange={(e) =>
+                    setEditingItem({
+                      ...editingItem,
+                      description: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-amount">Amount (₹)</Label>
+                <Input
+                  id="edit-amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={editingItem.amount}
+                  onChange={(e) =>
+                    setEditingItem({
+                      ...editingItem,
+                      amount: Number(e.target.value),
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-category">Category</Label>
+                <Input
+                  id="edit-category"
+                  list={cfg.datalistId}
+                  value={editingItem.category}
+                  onChange={(e) =>
+                    setEditingItem({
+                      ...editingItem,
+                      category: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-date">Date</Label>
+                <Input
+                  id="edit-date"
+                  type="date"
+                  value={editingItem.date}
+                  onChange={(e) =>
+                    setEditingItem({ ...editingItem, date: e.target.value })
+                  }
+                  required
+                />
+              </div>
+              {type === "income" && (
+                <div className="grid gap-2">
+                  <Label htmlFor="edit-notes">Notes</Label>
+                  <Input
+                    id="edit-notes"
+                    value={editingItem.notes || ""}
+                    onChange={(e) =>
+                      setEditingItem({
+                        ...editingItem,
+                        notes: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+              )}
+              <DialogFooter>
+                <Button type="submit" disabled={editSaving}>
+                  {editSaving ? "Saving..." : "Save Changes"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation */}
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete transaction?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently remove &ldquo;
+              {deleteTarget?.description || deleteTarget?.category}&rdquo;.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

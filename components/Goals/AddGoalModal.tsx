@@ -19,6 +19,7 @@ type AddGoalModalProps = {
   onAdd: (goal: {
     name: string;
     targetAmount: number;
+    currentAmount: number;
     category: string;
     deadline: string;
   }) => Promise<void>;
@@ -31,6 +32,7 @@ export default function AddGoalModal({
 }: AddGoalModalProps) {
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
+  const [initialAmount, setInitialAmount] = useState("0");
   const [category, setCategory] = useState("");
   const [deadline, setDeadline] = useState("");
   const [saving, setSaving] = useState(false);
@@ -44,11 +46,13 @@ export default function AddGoalModal({
       await onAdd({
         name: name.trim(),
         targetAmount: Number(amount),
+        currentAmount: Math.max(0, Number(initialAmount) || 0),
         category: category.trim() || "General",
         deadline,
       });
       setName("");
       setAmount("");
+      setInitialAmount("0");
       setCategory("");
       setDeadline("");
       onClose();
@@ -75,18 +79,31 @@ export default function AddGoalModal({
               required
             />
           </div>
-          <div className="grid gap-2">
-            <Label htmlFor="amount">Target Amount (₹)</Label>
-            <Input
-              id="amount"
-              type="number"
-              min="1"
-              step="0.01"
-              placeholder="0.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-2">
+              <Label htmlFor="amount">Target Amount (₹)</Label>
+              <Input
+                id="amount"
+                type="number"
+                min="1"
+                step="0.01"
+                placeholder="0.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="initial">Starting Saved (₹)</Label>
+              <Input
+                id="initial"
+                type="number"
+                min="0"
+                step="0.01"
+                value={initialAmount}
+                onChange={(e) => setInitialAmount(e.target.value)}
+              />
+            </div>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="category">Category</Label>

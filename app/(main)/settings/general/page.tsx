@@ -11,13 +11,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/client/api-client";
+import type { UserSettings } from "@/lib/types";
 
 const emptySubscribe = () => () => {};
 
 export default function GeneralSettingsPage() {
   const { user, loading: authLoading } = useAuth();
+  const { toast } = useToast();
   const { setTheme, theme } = useTheme();
   const mounted = useSyncExternalStore(
     emptySubscribe,
@@ -25,15 +28,18 @@ export default function GeneralSettingsPage() {
     () => false,
   );
   const [currency, setCurrency] = useState("INR");
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [allSettings, setAllSettings] = useState<UserSettings>({});
 
   const loadSettings = useCallback(async () => {
     if (!user) return;
     try {
       const res = await apiFetch("/api/settings");
-      const json = await res.json();
-      if (json.success && json.settings?.general?.currency) {
-        setCurrency(json.settings.general.currency);
+      if (!res.ok) throw new Error("Failed to load settings");
+      const json = (await res.json()) as { settings?: UserSettings };
+      const existing = json.settings || {};
+      setAllSettings(existing);
+      if (existing.general?.currency) {
+        setCurrency(existing.general.currency);
       }
     } catch (err) {
       console.error("Failed to load general settings", err);
@@ -48,19 +54,24 @@ export default function GeneralSettingsPage() {
 
   const handleCurrencyChange = async (value: string) => {
     setCurrency(value);
-    setStatusMessage(null);
+    const updated: UserSettings = {
+      ...allSettings,
+      general: { ...allSettings.general, currency: value },
+    };
+    setAllSettings(updated);
     try {
       const res = await apiFetch("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ general: { currency: value } }),
+        body: JSON.stringify({
+          general: { ...allSettings.general, currency: value },
+        }),
       });
-      if (res.ok) {
-        setStatusMessage("Preference saved.");
-        setTimeout(() => setStatusMessage(null), 2500);
-      }
+      if (!res.ok) throw new Error("Failed to save settings");
+      toast({ title: "Preference saved", variant: "success" });
     } catch (err) {
       console.error("Failed to save currency preference", err);
+      toast({ title: "Failed to save preference", variant: "error" });
     }
   };
 
@@ -105,21 +116,14 @@ export default function GeneralSettingsPage() {
             Select your preferred currency for display.
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <Select value={currency} onValueChange={handleCurrencyChange}>
-            <SelectTrigger id="currency" className="w-[200px]">
-              <SelectValue placeholder="Select Currency" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="INR">INR (₹)</SelectItem>
-            </SelectContent>
-          </Select>
-          {statusMessage && (
-            <span className="text-xs text-muted-foreground">
-              {statusMessage}
-            </span>
-          )}
-        </div>
+        <Select value={currency} onValueChange={handleCurrencyChange}>
+          <SelectTrigger id="currency" className="w-[200px]">
+            <SelectValue placeholder="Select Currency" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="INR">INR (₹)</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
     </div>
   );
