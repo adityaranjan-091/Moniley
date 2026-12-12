@@ -1,27 +1,12 @@
-/**
- * =================================================================
- * TAILWIND CSS CONFIGURATION
- * =================================================================
- * Refined for "Moniley" Brand Identity
- * Palette: Deep Navy, Electric Cyan, and Mint Green
- */
-
-/* =================================================================
-   IMPORTS
-   ================================================================= */
+/* Tailwind & Animation Imports */
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* =================================================================
-   CUSTOM VARIANTS
-   ================================================================= */
+/* Dark mode variant */
 @custom-variant dark (&:is(.dark *));
 
-/* =================================================================
-   THEME CONFIGURATION
-   ================================================================= */
+/* Design Tokens */
 @theme inline {
-  /* Border Radius Scale */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -30,50 +15,39 @@
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
 
-  /* Core Colors */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
 
-  /* Card Colors */
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
 
-  /* Popover Colors */
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
 
-  /* Primary Colors */
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
 
-  /* Secondary Colors */
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
 
-  /* Muted Colors */
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
 
-  /* Accent Colors */
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
 
-  /* Semantic Colors */
   --color-destructive: var(--destructive);
 
-  /* UI Element Colors */
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Chart Colors */
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
 
-  /* Sidebar Colors */
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -84,121 +58,101 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/* =================================================================
-   LIGHT MODE
-   ================================================================= */
+/* Light Mode */
 :root {
-  /* Base Configuration */
   --radius: 0.625rem;
 
-  /* * Base Palette: Green Tinted White & Dark Green Text */
-  --background: oklch(0.99 0.01 150); /* Very Light Green Tint */
-  --foreground: oklch(0.25 0.05 150); /* Deep Green (Text) */
+  --background: oklch(0.985 0.015 152);
+  --foreground: oklch(0.20 0.06 152);
 
-  /* Surface Colors */
-  --card: oklch(1 0 0); /* Pure White */
-  --card-foreground: oklch(0.25 0.05 150);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.25 0.05 150);
+  --card: oklch(0.995 0.005 150);
+  --card-foreground: oklch(0.20 0.06 152);
+  --popover: oklch(0.995 0.005 150);
+  --popover-foreground: oklch(0.20 0.06 152);
 
-  /* * Interactive Colors */
-  --primary: oklch(0.45 0.15 150); /* Strong Emerald Green */
-  --primary-foreground: oklch(0.98 0.01 150); /* Off White */
-  
-  --secondary: oklch(0.96 0.04 150); /* Soft Pale Green */
-  --secondary-foreground: oklch(0.30 0.10 150);
+  --primary: oklch(0.42 0.17 155);
+  --primary-foreground: oklch(0.98 0.005 155);
 
-  /* Utility Colors */
-  --muted: oklch(0.96 0.02 150);     /* Pale Gray-Green */
-  --muted-foreground: oklch(0.55 0.05 150);
+  --secondary: oklch(0.94 0.06 152);
+  --secondary-foreground: oklch(0.25 0.12 152);
 
-  /* Accent: A soft Green wash */
-  --accent: oklch(0.95 0.05 150); 
-  --accent-foreground: oklch(0.30 0.10 150);
+  --muted: oklch(0.95 0.025 152);
+  --muted-foreground: oklch(0.50 0.06 152);
 
-  /* Semantic Colors */
-  --destructive: oklch(0.577 0.245 27);
+  --accent: oklch(0.93 0.07 155);
+  --accent-foreground: oklch(0.25 0.12 155);
 
-  /* Border & Input - Cool Greys with hint of green */
-  --border: oklch(0.90 0.02 150);
-  --input: oklch(0.90 0.02 150);
-  --ring: oklch(0.45 0.15 150);      /* Match Primary */
+  --destructive: oklch(0.55 0.26 27);
 
-  /* Data Visualization - Green variations */
-  --chart-1: oklch(0.45 0.15 150);   /* Strong Emerald */
-  --chart-2: oklch(0.55 0.15 130);   /* Yellowish Green */
-  --chart-3: oklch(0.65 0.15 170);   /* Teal Green */
-  --chart-4: oklch(0.75 0.10 140);   /* Soft Mint */
-  --chart-5: oklch(0.85 0.08 160);   /* Light Aqua Green */
+  --border: oklch(0.88 0.03 152);
+  --input: oklch(0.88 0.03 152);
+  --ring: oklch(0.42 0.17 155);
 
-  /* Sidebar Component */
-  --sidebar: oklch(0.985 0.01 150);
-  --sidebar-foreground: oklch(0.25 0.05 150);
-  --sidebar-primary: oklch(0.45 0.15 150);
-  --sidebar-primary-foreground: oklch(0.985 0.01 150);
-  --sidebar-accent: oklch(0.95 0.04 150);
-  --sidebar-accent-foreground: oklch(0.30 0.10 150);
-  --sidebar-border: oklch(0.90 0.02 150);
-  --sidebar-ring: oklch(0.45 0.15 150);
+  /* Chart palette */
+  --chart-1: oklch(0.42 0.17 155);
+  --chart-2: oklch(0.52 0.18 135);
+  --chart-3: oklch(0.48 0.16 175);
+  --chart-4: oklch(0.62 0.14 145);
+  --chart-5: oklch(0.72 0.12 165);
+
+  /* Sidebar */
+  --sidebar: oklch(0.98 0.015 152);
+  --sidebar-foreground: oklch(0.20 0.06 152);
+  --sidebar-primary: oklch(0.42 0.17 155);
+  --sidebar-primary-foreground: oklch(0.98 0.005 155);
+  --sidebar-accent: oklch(0.93 0.06 155);
+  --sidebar-accent-foreground: oklch(0.25 0.12 155);
+  --sidebar-border: oklch(0.88 0.03 152);
+  --sidebar-ring: oklch(0.42 0.17 155);
 }
 
-/* =================================================================
-   DARK MODE
-   ================================================================= */
+/* Dark Mode */
 .dark {
-  /* * Core Colors */
-  --background: oklch(0.15 0.03 150); /* Very Dark Green */
-  --foreground: oklch(0.98 0.01 150); /* Cool Green-White */
+  --background: oklch(0.13 0.04 152);
+  --foreground: oklch(0.96 0.015 152);
 
-  /* Surface Colors */
-  --card: oklch(0.18 0.04 150);
-  --card-foreground: oklch(0.98 0.01 150);
-  --popover: oklch(0.18 0.04 150);
-  --popover-foreground: oklch(0.98 0.01 150);
+  --card: oklch(0.16 0.05 152);
+  --card-foreground: oklch(0.96 0.015 152);
+  --popover: oklch(0.16 0.05 152);
+  --popover-foreground: oklch(0.96 0.015 152);
 
-  /* * Interactive Colors */
-  --primary: oklch(0.70 0.18 150);    /* Vibrant Green */
-  --primary-foreground: oklch(0.15 0.03 150); /* Dark text on Primary */
-  
-  --secondary: oklch(0.25 0.06 150);  /* Deep Emerald */
-  --secondary-foreground: oklch(0.98 0.01 150);
+  --primary: oklch(0.65 0.20 152);
+  --primary-foreground: oklch(0.12 0.04 152);
 
-  /* Utility Colors */
-  --muted: oklch(0.22 0.04 150);
-  --muted-foreground: oklch(0.70 0.05 150);
-  
-  --accent: oklch(0.25 0.06 150);     /* Dark Emerald wash */
-  --accent-foreground: oklch(0.98 0.01 150);
+  --secondary: oklch(0.22 0.07 152);
+  --secondary-foreground: oklch(0.96 0.015 152);
 
-  /* Semantic Colors */
-  --destructive: oklch(0.65 0.22 25);
+  --muted: oklch(0.20 0.05 152);
+  --muted-foreground: oklch(0.68 0.06 152);
 
-  /* Border & Input */
-  --border: oklch(0.98 0 0 / 15%);
-  --input: oklch(0.98 0 0 / 20%);
-  --ring: oklch(0.70 0.18 150);       /* Match Primary */
+  --accent: oklch(0.22 0.07 152);
+  --accent-foreground: oklch(0.96 0.015 152);
 
-  /* Data Visualization - Adjusted for Dark Mode contrast */
-  --chart-1: oklch(0.60 0.18 150);    /* Vivid Green */
-  --chart-2: oklch(0.70 0.18 130);    /* Bright Lime */
-  --chart-3: oklch(0.50 0.15 170);    /* Teal */
-  --chart-4: oklch(0.80 0.10 140);    /* Soft Mint */
-  --chart-5: oklch(0.85 0.08 160);    /* Light Aqua */
+  --destructive: oklch(0.62 0.24 25);
 
-  /* Sidebar Component */
-  --sidebar: oklch(0.18 0.04 150);
-  --sidebar-foreground: oklch(0.98 0.01 150);
-  --sidebar-primary: oklch(0.70 0.18 150);
-  --sidebar-primary-foreground: oklch(0.15 0.03 150);
-  --sidebar-accent: oklch(0.25 0.06 150);
-  --sidebar-accent-foreground: oklch(0.98 0.01 150);
-  --sidebar-border: oklch(0.98 0 0 / 15%);
-  --sidebar-ring: oklch(0.70 0.18 150);
+  --border: oklch(0.96 0 0 / 12%);
+  --input: oklch(0.96 0 0 / 18%);
+  --ring: oklch(0.65 0.20 152);
+
+  /* Chart palette */
+  --chart-1: oklch(0.58 0.20 152);
+  --chart-2: oklch(0.65 0.20 135);
+  --chart-3: oklch(0.48 0.17 175);
+  --chart-4: oklch(0.75 0.14 145);
+  --chart-5: oklch(0.80 0.12 165);
+
+  /* Sidebar */
+  --sidebar: oklch(0.16 0.05 152);
+  --sidebar-foreground: oklch(0.96 0.015 152);
+  --sidebar-primary: oklch(0.65 0.20 152);
+  --sidebar-primary-foreground: oklch(0.12 0.04 152);
+  --sidebar-accent: oklch(0.22 0.07 152);
+  --sidebar-accent-foreground: oklch(0.96 0.015 152);
+  --sidebar-border: oklch(0.96 0 0 / 12%);
+  --sidebar-ring: oklch(0.65 0.20 152);
 }
 
-/* =================================================================
-   BASE LAYER STYLES
-   ================================================================= */
+/* Base Resets */
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -215,7 +169,6 @@
     min-height: 100svh;
   }
 
-  /* Form elements inherit font */
   input,
   button,
   textarea,
@@ -223,33 +176,17 @@
     font: inherit;
   }
 
-  /* Prevent text overflow */
-  p,
-  h1,
-  h2,
-  h3,
-  h4,
-  h5,
-  h6 {
+  p, h1, h2, h3, h4, h5, h6 {
     overflow-wrap: break-word;
   }
 
-  /* Media defaults */
-  img,
-  picture,
-  video,
-  canvas,
-  svg {
+  img, picture, video, canvas, svg {
     display: block;
     max-width: 100%;
   }
 }
 
-/* =================================================================
-   AUTH LAYOUT ANIMATIONS
-   ================================================================= */
-
-/* Floating card — gentle vertical hover */
+/* Auth Animations */
 @keyframes auth-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-8px); }
@@ -259,7 +196,6 @@
   animation: auth-float 6s ease-in-out infinite;
 }
 
-/* Sparkline endpoint pulse */
 @keyframes auth-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }
@@ -278,7 +214,6 @@
   animation: auth-pulse-expand 2s ease-out infinite;
 }
 
-/* Orb drift animations */
 @keyframes auth-orb-drift-1 {
   0%, 100% { transform: translate(0, 0) scale(1); }
   33% { transform: translate(-15px, 10px) scale(1.05); }
@@ -299,7 +234,6 @@
   animation: auth-orb-drift-2 15s ease-in-out infinite;
 }
 
-/* Marketing panel entrance */
 .auth-marketing-panel {
   animation: auth-panel-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
 }

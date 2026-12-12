@@ -1,117 +1,145 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import AddCategoryModal from "@/components/Categories/AddCategoryModal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/toaster";
+import AddCategoryModal from "@/components/categories/AddCategoryModal";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { TransactionType } from "@/lib/types";
 
-type Category = {
-  _id: string;
+type CategoryWithStats = {
+  id: string;
   name: string;
-  type: "income" | "expense";
+  type: TransactionType;
   color: string;
   icon: string;
-};
-
-type Transaction = {
-  amount: number;
-  category: string;
-  type: "income" | "expense";
+  spent: number;
+  percentage: number;
 };
 
 export default function CategoriesPage() {
   const { user, loading: authLoading } = useAuth();
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [activeTab, setActiveTab] = useState<"expense" | "income">("expense");
+  const { toast } = useToast();
+  const [categories, setCategories] = useState<CategoryWithStats[]>([]);
+  const [activeTab, setActiveTab] = useState<TransactionType>("expense");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CategoryWithStats | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, activeTab]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
+      const res = await apiFetch(
+        `/api/categories?type=${activeTab}&includeStats=true`,
+      );
+      if (!res.ok) throw new Error("Failed to load categories");
+      const json = (await res.json()) as {
+        categories: Array<{
+          id: string;
+          name: string;
+          type: TransactionType;
+          color: string;
+          icon: string;
+          spent?: number;
+        }>;
+      };
 
-      // Parallel Fetch: Categories & Transactions
-      const [catRes, transRes] = await Promise.all([
-        fetch(
-          `/api/categories?userId=${encodeURIComponent(email)}&type=${activeTab}`,
-        ),
-        fetch(
-          `/api/transactions?userId=${encodeURIComponent(email)}&type=${activeTab}`,
-        ),
-      ]);
+      const rows = json.categories || [];
+      const total = rows.reduce((sum, r) => sum + (r.spent || 0), 0);
 
-      const catJson = await catRes.json();
-      const transJson = await transRes.json();
-
-      if (catJson.success) setCategories(catJson.categories);
-      if (transJson.success) setTransactions(transJson.transactions);
+      setCategories(
+        rows.map((r) => {
+          const spent = r.spent || 0;
+          return {
+            id: r.id,
+            name: r.name,
+            type: activeTab,
+            color: r.color || "#10b981",
+            icon: r.icon || "🪙",
+            spent,
+            percentage: total > 0 ? (spent / total) * 100 : 0,
+          };
+        }),
+      );
     } catch (e) {
-      console.error("Failed to load data", e);
+      console.error("Failed to load categories", e);
+      toast({ title: "Failed to load categories", variant: "error" });
     } finally {
       setLoading(false);
     }
-  }
+  }, [activeTab, toast, user]);
 
-  const handleAddCategory = async (newCat: { name: string; color: string; icon: string }) => {
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
+
+  const handleAddCategory = async (newCat: {
+    name: string;
+    color: string;
+    icon: string;
+  }) => {
     try {
-      const res = await fetch("/api/categories", {
+      const res = await apiFetch("/api/categories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: user?.email,
+          name: newCat.name.trim(),
           type: activeTab,
-          ...newCat,
+          color: newCat.color,
+          icon: newCat.icon,
         }),
       });
-      const json = await res.json();
-      if (json.success) {
-        setCategories((prev) => [...prev, json.category]);
-      }
+      if (!res.ok) throw new Error("Failed to create category");
+      toast({ title: "Category created", variant: "success" });
+      await fetchData();
     } catch (e) {
       console.error("Failed to add category", e);
+      toast({
+        title: "Could not create category",
+        description: "A category with this name may already exist.",
+        variant: "error",
+      });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this category?")) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
     try {
-      const res = await fetch(`/api/categories?id=${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setCategories((prev) => prev.filter((c) => c._id !== id));
-      }
+      const res = await apiFetch(`/api/categories?id=${id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to delete category");
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      toast({ title: "Category deleted", variant: "success" });
     } catch (e) {
       console.error(e);
+      toast({
+        title: "Cannot delete category",
+        description: "Delete any budget linked to this category first.",
+        variant: "error",
+      });
     }
   };
-
-  // Calculate Analytics
-  const totalSpent = transactions.reduce((sum, t) => sum + t.amount, 0);
-  const categoryStats = categories.map((cat) => {
-    const spent = transactions
-      .filter((t) => t.category === cat.name) // Simple name matching for now
-      .reduce((sum, t) => sum + t.amount, 0);
-    return {
-      ...cat,
-      spent,
-      percentage: totalSpent ? (spent / totalSpent) * 100 : 0,
-    };
-  });
 
   return (
     <div className="mx-auto max-w-5xl space-y-8">
@@ -127,7 +155,6 @@ export default function CategoriesPage() {
         </Button>
       </div>
 
-      {/* Tabs */}
       <div className="flex space-x-1 rounded-xl bg-muted p-1 w-fit">
         {(["expense", "income"] as const).map((tab) => (
           <button
@@ -144,20 +171,19 @@ export default function CategoriesPage() {
         ))}
       </div>
 
-      {/* Content Grid */}
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
+        {authLoading || loading ? (
           <div className="col-span-full py-12 text-center text-muted-foreground">
             Loading...
           </div>
-        ) : categoryStats.length === 0 ? (
+        ) : categories.length === 0 ? (
           <div className="col-span-full py-12 text-center text-muted-foreground border-2 border-dashed rounded-xl">
             No categories found. Create one to get started.
           </div>
         ) : (
-          categoryStats.map((cat) => (
+          categories.map((cat) => (
             <div
-              key={cat._id}
+              key={cat.id}
               className="group relative overflow-hidden rounded-xl border bg-card p-5 shadow-sm transition-all hover:shadow-md"
             >
               <div className="flex items-start justify-between">
@@ -177,7 +203,7 @@ export default function CategoriesPage() {
                     </h3>
                     <p className="text-xs text-muted-foreground">
                       {activeTab === "expense" ? "Spent" : "Earned"}: ₹
-                      {cat.spent.toLocaleString()}
+                      {cat.spent.toLocaleString("en-IN")}
                     </p>
                   </div>
                 </div>
@@ -185,7 +211,7 @@ export default function CategoriesPage() {
                   variant="ghost"
                   size="icon"
                   className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
-                  onClick={() => handleDelete(cat._id)}
+                  onClick={() => setDeleteTarget(cat)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -215,6 +241,30 @@ export default function CategoriesPage() {
         type={activeTab}
         onAdd={handleAddCategory}
       />
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete category?</AlertDialogTitle>
+            <AlertDialogDescription>
+              &ldquo;{deleteTarget?.name}&rdquo; will be removed. Historical
+              transactions will keep their category label.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

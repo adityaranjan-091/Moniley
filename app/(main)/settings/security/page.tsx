@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Laptop, ShieldAlert } from "lucide-react";
-import { Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { useToast } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 
 export default function SecuritySettingsPage() {
@@ -16,6 +16,7 @@ export default function SecuritySettingsPage() {
     changePassword,
     sendPasswordReset,
   } = useAuth();
+  const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [passwords, setPasswords] = useState({
     current: "",
@@ -30,21 +31,32 @@ export default function SecuritySettingsPage() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
 
-    if (passwords.new !== passwords.confirm) {
-      alert("New passwords do not match");
-      setLoading(false);
+    if (passwords.new.length < 8) {
+      toast({
+        title: "New password must be at least 8 characters",
+        variant: "error",
+      });
       return;
     }
 
+    if (passwords.new !== passwords.confirm) {
+      toast({ title: "New passwords do not match", variant: "error" });
+      return;
+    }
+
+    setLoading(true);
     try {
       await changePassword(passwords.current, passwords.new);
-      alert("Password changed successfully");
+      toast({ title: "Password changed successfully", variant: "success" });
       setPasswords({ current: "", new: "", confirm: "" });
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "An error occurred");
+      toast({
+        title: "Password update failed",
+        description: error instanceof Error ? error.message : "An error occurred.",
+        variant: "error",
+      });
     } finally {
       setLoading(false);
     }
@@ -54,12 +66,15 @@ export default function SecuritySettingsPage() {
     try {
       if (!user?.email) return;
       await sendPasswordReset(user.email);
-      alert("Password reset email sent.");
+      toast({ title: "Password reset email sent", variant: "success" });
     } catch (error) {
       console.error(error);
-      alert(
-        error instanceof Error ? error.message : "Failed to send reset email",
-      );
+      toast({
+        title: "Failed to send reset email",
+        description:
+          error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
     }
   };
 
@@ -71,12 +86,19 @@ export default function SecuritySettingsPage() {
     );
   }
 
+  const providers =
+    user?.providerData
+      ?.map((p) =>
+        p.providerId === "google.com" ? "Google" : "Email & Password",
+      )
+      .join(", ") || "Firebase Auth";
+
   return (
     <div className="space-y-6">
       <div>
         <h3 className="text-lg font-medium">Security</h3>
         <p className="text-sm text-muted-foreground">
-          Manage your password and account security.
+          Manage your password and authentication status.
         </p>
       </div>
       <Separator />
@@ -86,8 +108,8 @@ export default function SecuritySettingsPage() {
         {!isPasswordAccount ? (
           <div className="space-y-3 rounded-lg border p-4 text-sm text-muted-foreground">
             <p>
-              This account uses Google sign-in, so password changes are managed
-              by the Google account.
+              This account signs in with Google, so password changes are managed
+              through your Google account.
             </p>
             <Button
               type="button"
@@ -150,37 +172,33 @@ export default function SecuritySettingsPage() {
       <Separator />
 
       <div className="space-y-4">
-        <h4 className="text-sm font-medium">Active Sessions</h4>
-        <div className="rounded-lg border divide-y">
-          <div className="flex items-center justify-between p-4">
-            <div className="flex items-center gap-4">
-              <Laptop className="h-8 w-8 text-muted-foreground" />
-              <div>
-                <p className="text-sm font-medium">Windows PC - Chrome</p>
-                <p className="text-xs text-muted-foreground">
-                  Generic Location • Active Now
-                </p>
-              </div>
-            </div>
-            <div className="text-xs text-emerald-500 font-medium bg-emerald-500/10 px-2 py-1 rounded">
-              Current
-            </div>
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          This is a list of devices that have logged into your account. Revoke
-          any sessions that you do not recognize.
-        </p>
-      </div>
-      <Separator />
-      <div className="space-y-4">
         <h4 className="text-sm font-medium flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-primary" />
-          Security Alerts
+          <ShieldCheck className="h-4 w-4 text-primary" />
+          Authentication Details
         </h4>
-        <p className="text-sm text-muted-foreground">
-          No recent security incidents detected.
-        </p>
+        <div className="rounded-lg border divide-y text-sm">
+          <div className="flex items-center justify-between p-4">
+            <span className="text-muted-foreground">Sign-in Method</span>
+            <span className="font-medium">{providers}</span>
+          </div>
+          <div className="flex items-center justify-between p-4">
+            <span className="text-muted-foreground">Email Verification</span>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <CheckCircle2
+                className={`h-4 w-4 ${user?.emailVerified ? "text-emerald-500" : "text-muted-foreground"}`}
+              />
+              {user?.emailVerified ? "Verified" : "Unverified"}
+            </span>
+          </div>
+          {user?.metadata?.lastSignInTime && (
+            <div className="flex items-center justify-between p-4">
+              <span className="text-muted-foreground">Last Sign-in</span>
+              <span className="font-medium">
+                {new Date(user.metadata.lastSignInTime).toLocaleString()}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

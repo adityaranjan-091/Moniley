@@ -1,107 +1,120 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import AddBudgetModal from "@/components/Budgets/AddBudgetModal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/toaster";
+import AddBudgetModal from "@/components/budgets/AddBudgetModal";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { BudgetWithStats } from "@/lib/types";
 
-type Budget = {
-  _id: string;
-  category: string;
-  amount: number;
-  spent: number;
-  percentage: number;
-};
-
-type Category = {
+type CategoryOption = {
   _id: string;
   name: string;
 };
 
 export default function BudgetsPage() {
   const { user, loading: authLoading } = useAuth();
-  const [budgets, setBudgets] = useState<Budget[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]); // For the dropdown
+  const { toast } = useToast();
+  const [budgets, setBudgets] = useState<BudgetWithStats[]>([]);
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BudgetWithStats | null>(
+    null,
+  );
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      // Parallel Fetch: Budgets & Categories (Expense only for budgets)
       const [budgetsRes, catsRes] = await Promise.all([
-        fetch(`/api/budgets?userId=${encodeURIComponent(email)}`),
-        fetch(
-          `/api/categories?userId=${encodeURIComponent(email)}&type=expense`,
-        ),
+        apiFetch("/api/budgets"),
+        apiFetch("/api/categories?type=expense"),
       ]);
+      if (!budgetsRes.ok || !catsRes.ok) {
+        throw new Error("Failed to fetch budgets");
+      }
 
-      const budgetsJson = await budgetsRes.json();
-      const catsJson = await catsRes.json();
+      const budgetsJson = (await budgetsRes.json()) as {
+        budgets: BudgetWithStats[];
+      };
+      const catsJson = (await catsRes.json()) as {
+        categories: Array<{ id: string; name: string }>;
+      };
 
-      if (budgetsJson.success) setBudgets(budgetsJson.budgets);
-      if (catsJson.success) setCategories(catsJson.categories);
+      setBudgets(budgetsJson.budgets || []);
+      setCategories(
+        (catsJson.categories || []).map((c) => ({ _id: c.id, name: c.name })),
+      );
     } catch (e) {
       console.error("Failed to load budgets", e);
+      toast({ title: "Failed to load budgets", variant: "error" });
     } finally {
       setLoading(false);
     }
-  }
+  }, [toast, user]);
+
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
 
   const handleAddBudget = async (newBudget: {
     category: string;
     amount: number;
   }) => {
     try {
-      const res = await fetch("/api/budgets", {
+      const res = await apiFetch("/api/budgets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          userId: user?.email,
-          ...newBudget,
+          category: newBudget.category.trim(),
+          amount: newBudget.amount,
         }),
       });
-      const json = await res.json();
-      if (json.success) {
-        fetchData(); // Refresh to get updated calculations
-      }
+      if (!res.ok) throw new Error("Failed to save budget");
+
+      toast({ title: "Budget saved", variant: "success" });
+      await fetchData();
     } catch (e) {
       console.error("Failed to add budget", e);
+      toast({ title: "Failed to save budget", variant: "error" });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this budget?")) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
     try {
-      const res = await fetch(`/api/budgets?id=${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setBudgets((prev) => prev.filter((b) => b._id !== id));
-      }
+      const res = await apiFetch(`/api/budgets?id=${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete budget");
+      setBudgets((prev) => prev.filter((b) => b.id !== id));
+      toast({ title: "Budget deleted", variant: "success" });
     } catch (e) {
       console.error(e);
+      toast({ title: "Failed to delete budget", variant: "error" });
     }
   };
 
   const getProgressColor = (percentage: number) => {
-    if (percentage >= 100) return "#EF4444"; // Red
-    if (percentage >= 80) return "#F59E0B"; // Amber/Yellow
-    return "#10B981"; // Emerald/Green
+    if (percentage >= 100) return "#EF4444";
+    if (percentage >= 80) return "#F59E0B";
+    return "#10B981";
   };
 
   return (
@@ -121,7 +134,7 @@ export default function BudgetsPage() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
+        {authLoading || loading ? (
           <div className="col-span-full py-12 text-center text-muted-foreground">
             Loading...
           </div>
@@ -136,7 +149,7 @@ export default function BudgetsPage() {
 
             return (
               <div
-                key={budget._id}
+                key={budget.id}
                 className="group relative overflow-hidden rounded-xl border bg-card p-5 shadow-sm transition-all hover:shadow-md"
               >
                 <div className="flex items-start justify-between mb-4">
@@ -145,14 +158,14 @@ export default function BudgetsPage() {
                       {budget.category}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                      Limit: ₹{budget.amount.toLocaleString()}
+                      Limit: ₹{budget.amount.toLocaleString("en-IN")}
                     </p>
                   </div>
                   <Button
                     variant="ghost"
                     size="icon"
                     className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
-                    onClick={() => handleDelete(budget._id)}
+                    onClick={() => setDeleteTarget(budget)}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -167,7 +180,7 @@ export default function BudgetsPage() {
                           : "text-muted-foreground"
                       }
                     >
-                      ₹{budget.spent.toLocaleString()} spent
+                      ₹{budget.spent.toLocaleString("en-IN")} spent
                     </span>
                     <span className="font-medium text-muted-foreground">
                       {budget.percentage.toFixed(0)}%
@@ -185,7 +198,7 @@ export default function BudgetsPage() {
                       <AlertTriangle className="h-3 w-3" />
                       <span>
                         Over budget by ₹
-                        {(budget.spent - budget.amount).toLocaleString()}
+                        {(budget.spent - budget.amount).toLocaleString("en-IN")}
                       </span>
                     </div>
                   )}
@@ -202,6 +215,30 @@ export default function BudgetsPage() {
         onAdd={handleAddBudget}
         categories={categories}
       />
+
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete budget?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the monthly spending limit for{" "}
+              {deleteTarget?.category}. Your transactions will not be affected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

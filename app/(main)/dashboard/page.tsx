@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Wallet,
   TrendingUp,
   TrendingDown,
   PiggyBank,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -18,62 +20,55 @@ import {
   Legend,
 } from "recharts";
 import { useAuth } from "@/hooks/use-auth";
+import { apiFetch } from "@/lib/client/api-client";
+import type { DashboardData } from "@/lib/types";
 
-type DashboardData = {
-  totalBalance: number;
-  monthlyIncome: number;
-  monthlyExpense: number;
-  netSavings: number;
-  expenseBreakdown: Array<{ name: string; value: number; color: string }>;
-  recentTransactions: Array<{
-    _id: string;
-    description: string;
-    amount: number;
-    type: "income" | "expense";
-    date: string;
-    category: string;
-  }>;
-};
+interface BudgetAlert {
+  id: string;
+  category: string;
+  percentage: number;
+  spent: number;
+  amount: number;
+}
 
-export default function DashboardPage() {
+function DashboardContent() {
   const { user, loading: authLoading } = useAuth();
   const searchParams = useSearchParams();
-  const search = searchParams.get("search") || "";
+  const search = (searchParams.get("search") || "").trim();
 
   const [data, setData] = useState<DashboardData | null>(null);
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlert[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (user?.email) {
-      fetchData();
-    } else {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user, search]);
-
-  async function fetchData() {
+  const fetchData = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
     try {
-      const email = user?.email;
-      if (!email) return;
-
-      const res = await fetch(
-        `/api/dashboard?userId=${encodeURIComponent(email)}&search=${encodeURIComponent(search)}`,
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      const res = await apiFetch(
+        `/api/dashboard${params.toString() ? `?${params.toString()}` : ""}`,
       );
-      const json = await res.json();
-      if (json.success) {
-        setData(json.data);
-      }
+      if (!res.ok) throw new Error("Failed to load dashboard");
+      const json = (await res.json()) as {
+        data: DashboardData & { budgetAlerts?: BudgetAlert[] };
+      };
+      setData(json.data);
+      setBudgetAlerts(json.data.budgetAlerts || []);
     } catch (e) {
       console.error("Failed to load dashboard", e);
     } finally {
       setLoading(false);
     }
-  }
+  }, [search, user]);
 
-  if (loading) {
+  useEffect(() => {
+    if (authLoading || !user) return;
+    const timer = setTimeout(() => void fetchData(), 0);
+    return () => clearTimeout(timer);
+  }, [authLoading, fetchData, user]);
+
+  if (authLoading || loading) {
     return (
       <div className="p-8 text-center text-muted-foreground">
         Loading dashboard...
@@ -91,9 +86,43 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-3xl font-bold">Welcome to Moniley</h1>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-3xl font-bold">Welcome to Moniley</h1>
+        {search && (
+          <p className="text-sm text-muted-foreground">
+            Filtering recent transactions by &ldquo;{search}&rdquo;
+          </p>
+        )}
+      </div>
 
-      {/* Top Cards */}
+      {budgetAlerts.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-foreground">
+                Budget Threshold Alert
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {budgetAlerts
+                  .slice(0, 3)
+                  .map(
+                    (a) =>
+                      `${a.category} (${a.percentage.toFixed(0)}%: ₹${a.spent.toLocaleString("en-IN")}/₹${a.amount.toLocaleString("en-IN")})`,
+                  )
+                  .join(" · ")}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/budgets"
+            className="text-xs font-semibold text-primary hover:underline shrink-0"
+          >
+            Review Budgets →
+          </Link>
+        </div>
+      )}
+
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatsCard
           title="Total Balance"
@@ -120,9 +149,8 @@ export default function DashboardPage() {
         />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-7">
-        {/* Recent Transactions (Left 4 cols) */}
-        <Card className="col-span-4">
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-7">
+        <Card className="lg:col-span-4">
           <CardHeader>
             <CardTitle>Recent Transactions</CardTitle>
           </CardHeader>
@@ -135,7 +163,7 @@ export default function DashboardPage() {
               ) : (
                 data.recentTransactions.map((t) => (
                   <div
-                    key={t._id}
+                    key={t.id}
                     className="flex items-center justify-between border-b pb-2 last:border-0 last:pb-0"
                   >
                     <div className="space-y-1">
@@ -143,14 +171,14 @@ export default function DashboardPage() {
                         {t.description || t.category}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {new Date(t.date).toLocaleDateString()}
+                        {t.category} • {new Date(t.date).toLocaleDateString()}
                       </p>
                     </div>
                     <div
                       className={`font-medium ${t.type === "income" ? "text-emerald-500" : ""}`}
                     >
                       {t.type === "income" ? "+" : "-"}₹
-                      {t.amount.toLocaleString()}
+                      {t.amount.toLocaleString("en-IN")}
                     </div>
                   </div>
                 ))
@@ -159,8 +187,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Expense Breakdown (Right 3 cols) */}
-        <Card className="col-span-3">
+        <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle>Expense Breakdown</CardTitle>
           </CardHeader>
@@ -188,7 +215,7 @@ export default function DashboardPage() {
                     </Pie>
                     <Tooltip
                       formatter={(value) =>
-                        `₹${Number(value || 0).toLocaleString()}`
+                        `₹${Number(value || 0).toLocaleString("en-IN")}`
                       }
                     />
                     <Legend />
@@ -200,6 +227,20 @@ export default function DashboardPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-muted-foreground">
+          Loading dashboard...
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   );
 }
 
@@ -221,8 +262,8 @@ function StatsCard({
         {icon}
       </CardHeader>
       <CardContent>
-        <div className={`text-2xl font-bold ${textColor}`}>
-          ₹{value.toLocaleString()}
+        <div className={`text-2xl font-bold ${textColor ?? ""}`}>
+          ₹{value.toLocaleString("en-IN")}
         </div>
       </CardContent>
     </Card>

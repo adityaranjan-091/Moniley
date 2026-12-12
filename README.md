@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="public/logo.png" alt="Moniley Logo" width="150" />
-</p>
+# Moniley — Personal Finance & AI Money Companion
 
 <p align="center">
   <img src="https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js&logoColor=white" alt="Next.js" />
@@ -124,9 +122,17 @@
 ---
 
 
-## Getting Started
+## Core Features
 
-### Prerequisites
+- **Dashboard:** Real-time total balance, monthly income/expense/savings metrics, category breakdown chart, recent transactions with search filtering, and live budget threshold alerts (>=80%).
+- **Transactions (Income & Expense):** Add, edit, and delete transactions; AI Smart Entry auto-fill; date range filtering; pagination (`Load More`); category auto-creation.
+- **Categories:** Income & expense category breakdowns with spend analytics and safe deletion.
+- **Monthly Budgets:** Per-category spending limits tracked against monthly expenses with visual warning thresholds.
+- **Savings Goals:** Net savings allocation tracking, direct rupee contributions per goal, deadlines, and progress indicators.
+- **Reports:** Monthly and yearly income vs. expense bar/area charts, period-over-period comparisons, category pie breakdowns, top expenses, and one-click PDF export.
+- **AI Financial Advisor:** Streaming chat with full financial snapshot context, conversation history sidebar, and Gemini tool calling (`get_transactions_by_date_range`, `get_category_spending`, `create_budget`, `create_goal`).
+- **Bank Statement Import:** Upload PDF, CSV, or Excel statements for AI extraction, inline review/editing, and atomic batch PostgreSQL import.
+- **Settings & Profile:** Theme & currency preferences, notification toggles, full CSV data export, financial data reset, and account deletion.
 
 - **Node.js** 18+
 - **npm** or **yarn**
@@ -134,22 +140,14 @@
 - A **Firebase** project with Authentication enabled
 - A **Google Gemini API** key
 
-### 1. Clone the Repository
+- Client requests attach a Firebase ID token (`Authorization: Bearer <token>`) via `lib/client/api-client.ts`.
+- Next.js API routes under `app/api/*` verify the Firebase JWT locally using `firebase-admin/auth` (`NEXT_PUBLIC_FIREBASE_PROJECT_ID` — no paid Blaze service account key required).
+- Verified routes query and mutate Supabase PostgreSQL using `lib/server/db.ts` (`pg` `Pool`) with Row Level Security (`RLS`) enabled on all tables in `supabase/schema.sql`.
+- Monetary values are stored as exact integer paise (`BIGINT`) and formatted as INR (`₹`) in the UI.
 
-```bash
-git clone https://github.com/adityaranjan-091/Moniley.git
-cd Moniley
-```
+## Environment Variables
 
-### 2. Install Dependencies
-
-```bash
-npm install
-```
-
-### 3. Configure Environment Variables
-
-Create a `.env.local` file in the root directory:
+Configure these variables in `.env.local` (for local development) and in **Vercel Project Settings -> Environment Variables**:
 
 ```env
 # MongoDB
@@ -168,17 +166,18 @@ NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=your_measurement_id
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
-### 4. Run the Development Server
+## Local Development
 
 ```bash
+npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) to see the app.
-
-### 5. Build for Production
+## Verification Commands
 
 ```bash
+npx tsc --noEmit
+npm run lint
 npm run build
 npm start
 ```
@@ -315,6 +314,9 @@ This project is open source and available under the [MIT License](LICENSE).
 
 ---
 
-<p align="center">
-  Built by <a href="https://github.com/adityaranjan-091">Aditya Ranjan</a>
-</p>
+- `app/` — App Router pages (`(auth)`, `(main)`, and REST/streaming `api/` routes)
+- `components/` — UI primitives (`components/ui`) and feature modules (`transactions`, `budgets`, `categories`, `goals`, `chat`, `import`, `reports`, `landing`)
+- `context/` — `FirebaseAuthProvider` and `Providers` (Theme + Toast)
+- `hooks/` — `use-auth`
+- `lib/` — Client helpers, TypeScript types (`lib/types.ts`), Firebase client init, and server helpers (`lib/server/auth.ts`, `db.ts`, `users.ts`, `categories.ts`, `validation.ts`, `gemini.ts`)
+- `supabase/` — PostgreSQL schema (`schema.sql`)
