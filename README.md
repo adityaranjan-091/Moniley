@@ -141,7 +141,7 @@
 - A **Google Gemini API** key
 
 - Client requests attach a Firebase ID token (`Authorization: Bearer <token>`) via `lib/client/api-client.ts`.
-- Next.js API routes under `app/api/*` verify the Firebase JWT locally using `firebase-admin/auth` (`NEXT_PUBLIC_FIREBASE_PROJECT_ID` — no paid Blaze service account key required).
+- Next.js API routes under `app/api/*` verify the Firebase JWT via `jose` against Google's Firebase public JWKS (`NEXT_PUBLIC_FIREBASE_PROJECT_ID` — no paid Blaze service account key required).
 - Verified routes query and mutate Supabase PostgreSQL using `lib/server/db.ts` (`pg` `Pool`) with Row Level Security (`RLS`) enabled on all tables in `supabase/schema.sql`.
 - Monetary values are stored as exact integer paise (`BIGINT`) and formatted as INR (`₹`) in the UI.
 
