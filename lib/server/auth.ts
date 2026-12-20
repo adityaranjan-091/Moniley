@@ -1,6 +1,9 @@
-import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
-import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { NextResponse } from "next/server";
+
+const FIREBASE_JWKS_URL = new URL(
+  "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+);
 
 export interface AuthenticatedUser {
   uid: string;
@@ -8,34 +11,77 @@ export interface AuthenticatedUser {
   name?: string;
 }
 
-export function getFirebaseAdminApp(): App {
-  if (getApps().length > 0) {
-    return getApps()[0];
-  }
+export interface DecodedFirebaseToken extends JWTPayload {
+  uid: string;
+  email?: string;
+  name?: string;
+  auth_time?: number;
+}
 
+const globalForJwks = globalThis as typeof globalThis & {
+  _firebaseJwks?: ReturnType<typeof createRemoteJWKSet>;
+};
+
+function getFirebaseJwks() {
+  if (!globalForJwks._firebaseJwks) {
+    globalForJwks._firebaseJwks = createRemoteJWKSet(FIREBASE_JWKS_URL);
+  }
+  return globalForJwks._firebaseJwks;
+}
+
+function getFirebaseProjectId(): string {
   const projectId =
     process.env.FIREBASE_PROJECT_ID ||
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-
-  const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
-  if (serviceAccountRaw) {
-    return initializeApp({
-      credential: cert(JSON.parse(serviceAccountRaw)),
-      projectId,
-    });
-  }
 
   if (!projectId) {
     throw new Error("Firebase project ID is not configured");
   }
 
-  return initializeApp({ projectId });
+  return projectId;
+}
+
+export async function verifyFirebaseIdToken(
+  token: string,
+): Promise<DecodedFirebaseToken> {
+  const projectId = getFirebaseProjectId();
+  const { payload } = await jwtVerify<DecodedFirebaseToken>(
+    token,
+    getFirebaseJwks(),
+    {
+      algorithms: ["RS256"],
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+      clockTolerance: 5,
+    },
+  );
+
+  if (
+    typeof payload.sub !== "string" ||
+    payload.sub.length === 0 ||
+    payload.sub.length > 128
+  ) {
+    throw new Error("Firebase ID token has an invalid subject claim");
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    typeof payload.auth_time === "number" &&
+    payload.auth_time > nowSec + 60
+  ) {
+    throw new Error("Firebase ID token has a future auth_time claim");
+  }
+
+  return {
+    ...payload,
+    uid: payload.sub,
+  };
 }
 
 export async function requireAuth(req: Request): Promise<
   | {
       user: AuthenticatedUser;
-      authClaims: DecodedIdToken;
+      authClaims: DecodedFirebaseToken;
       response?: never;
     }
   | {
@@ -65,13 +111,12 @@ export async function requireAuth(req: Request): Promise<
   }
 
   try {
-    const adminAuth = getAuth(getFirebaseAdminApp());
-    const decoded = await adminAuth.verifyIdToken(token);
+    const decoded = await verifyFirebaseIdToken(token);
 
     return {
       user: {
         uid: decoded.uid,
-        email: decoded.email || "",
+        email: typeof decoded.email === "string" ? decoded.email : "",
         name: typeof decoded.name === "string" ? decoded.name : undefined,
       },
       authClaims: decoded,
